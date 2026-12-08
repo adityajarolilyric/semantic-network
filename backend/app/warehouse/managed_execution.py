@@ -4,7 +4,7 @@ from ..core.errors import MetadataError
 from ..engine.sql.diagnostics import CheckDiagnostics
 from .query_execution import WarehouseCheckRunner
 from ..engine.sql.contracts import digest, Check
-from .sql import quote_identifier, quote_literal
+from .sql import owned_view_ddl, quote_identifier, quote_literal
 
 
 class ClickHouseExecutor:
@@ -56,11 +56,6 @@ class ClickHouseExecutor:
     def owner_alias(artifact):
         return "__semantic_owner_" + artifact["artifactId"]
 
-    def artifact_query(self, artifact, plan):
-        # Ownership survives a crash between CREATE and ALTER COMMENT, including
-        # ClickHouse's canonical rewrites of CASE, casts and tuple access.
-        return f"SELECT * FROM ({plan.sql}) AS {quote_identifier(self.owner_alias(artifact))}"
-
     async def create(self, artifact, plan):
         if artifact.get("storageMode") == "source_input":
             await self.verify(artifact, plan)
@@ -97,7 +92,7 @@ class ClickHouseExecutor:
                     )
             else:
                 client.command(
-                    f"CREATE VIEW {self.warehouse.qualify(name)} AS {self.artifact_query(artifact, plan)}"
+                    owned_view_ddl(self.warehouse.qualify(name), plan.sql, marker)
                 )
             client.command(
                 f"ALTER TABLE {self.warehouse.qualify(name)} MODIFY COMMENT {quote_literal(marker)}"

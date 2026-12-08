@@ -2,7 +2,28 @@
 
 from dataclasses import replace
 from sqlglot import exp, parse_one
+from sqlglot.optimizer.merge_subqueries import merge_subqueries
 from ..sql.contracts import Check
+
+
+def compact_view_projection(compiled):
+    """Fold scalar projections/CTEs around grouped stages, without merging groups."""
+    query = compiled.query.copy()
+    if any(query.find_all(exp.Join, exp.Window)):
+        return compiled
+    # SQLGlot protects GROUP BY subqueries. ClickHouse aggregate combinators can
+    # be parsed as CombinedAggFunc rather than AggFunc, so additionally protect
+    # global aggregate stages from being mistaken for scalar projections.
+    if any(
+        not select.args.get("group")
+        and any(
+            expression.find(exp.AggFunc, exp.CombinedAggFunc)
+            for expression in select.expressions
+        )
+        for select in query.find_all(exp.Select)
+    ):
+        return compiled
+    return replace(compiled, query=merge_subqueries(query))
 
 
 def direct_identity_inputs(compiled, objects, managed, definitions):

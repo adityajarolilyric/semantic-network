@@ -52,6 +52,11 @@ def input_tokens(document, objects, source_bindings):
             dependencies[did] = by_id[did]["version"]
             pending.append(by_id[did])
     return {
+        **(
+            {"columnSelectionPolicy": "selected-dimension-columns-v2-compact-groups"}
+            if document["kind"] == "dimension"
+            else {}
+        ),
         "dependencies": dependencies,
         "sourceInputs": {
             sid: source_bindings[sid]["artifactId"]

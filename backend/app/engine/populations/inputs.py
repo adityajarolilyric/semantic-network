@@ -1,5 +1,7 @@
 """Shared Pivot → Calendar input pipeline for distinct source populations."""
 
+from copy import deepcopy
+
 from ...warehouse.sql import quote_identifier as q
 from ..sql.compilation_context import CompilationContext
 from ..sql.contracts import Check
@@ -8,6 +10,27 @@ from ..transformations.dates.calendar import (
     CalendarResolutionPlanner,
 )
 from ..transformations.filters import FilterCompiler
+
+
+def member_population_transform(catalog_id, definition):
+    """The catalog and its own population apply exactly the same input stages."""
+    transform = {"objectId": catalog_id}
+    if definition.get("pivot"):
+        transform["pivot"] = definition["pivot"]
+    filters = deepcopy(definition.get("filters"))
+    columns = {c["columnId"]: c["sourceColumnId"] for c in definition["columns"]}
+
+    def remap(node):
+        if node["type"] == "group":
+            for child in node["children"]:
+                remap(child)
+        else:
+            node["columnId"] = columns[node["columnId"]]
+
+    if filters:
+        remap(filters["root"])
+        transform["filters"] = filters
+    return transform if len(transform) > 1 else None
 
 
 def population_owner(population):

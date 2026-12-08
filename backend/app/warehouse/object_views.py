@@ -5,7 +5,7 @@ from sqlglot import exp, parse_one
 from ..core.errors import Conflict
 from ..engine.sql.storage import owner
 from ..engine.sql.contracts import Check, ExecutionPlan
-from .sql import quote_identifier as q, quote_literal as lit
+from .sql import owned_view_ddl, quote_identifier as q
 
 
 class ObjectViewStorage:
@@ -18,12 +18,10 @@ class ObjectViewStorage:
         def create(connect):
             client = connect()
             name = self.warehouse.qualify(artifact["physicalName"])
-            marker = q("__semantic_owner_" + artifact["artifactId"])
             client.command(
-                f"CREATE VIEW {name} AS SELECT * FROM ({plan.execution.sql}) AS {marker}",
+                owned_view_ddl(name, plan.execution.sql, owner(artifact)),
                 settings=self.executor.execution_settings(),
             )
-            client.command(f"ALTER TABLE {name} MODIFY COMMENT {lit(owner(artifact))}")
             result = client.query(f"SELECT * FROM {name} LIMIT 0")
             types = {
                 name: dtype.name

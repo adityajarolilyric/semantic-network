@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from ...core.errors import MetadataError
 from ..sql.contracts import (
     CrossJoin,
@@ -11,7 +13,7 @@ from ..sql.contracts import (
 )
 from ..transformations.dates.calendar import effective_calendar_objects
 from ..transformations.inputs import input_plan
-from .inputs import population_columns, population_owner
+from .inputs import member_population_transform, population_columns, population_owner
 
 
 def invalid(message):
@@ -183,18 +185,29 @@ class DimensionPlanner:
                 )
             }
             dim_columns = {c["columnId"]: c for c in dim_def["columns"]}
+            required_members = {
+                *binding["selectedAttributeColumnIds"],
+                *(m["memberColumnId"] for m in binding["keyMappings"]),
+            }
+            lookup_columns = [
+                c
+                for c in dim_def["columns"]
+                if not saved_member or c["columnId"] in required_members
+            ]
+            if any(c["sourceColumnId"] not in source_columns for c in lookup_columns):
+                invalid("A bound Dimension column is not exposed in its saved view.")
             # Names within a dimension relation are semantic IDs, never ambiguous physical names.
             scan = RelationScan(
                 relation["physicalName"],
                 tuple(
                     (c["columnId"], source_columns[c["sourceColumnId"]]["name"])
-                    for c in dim_def["columns"]
+                    for c in lookup_columns
                 ),
                 None if saved_member else dim_def.get("filters"),
                 transform=transform,
                 filter_columns=tuple(
                     {**source_columns[c["sourceColumnId"]], "columnId": c["columnId"]}
-                    for c in dim_def["columns"]
+                    for c in lookup_columns
                 ),
             )
             mappings = tuple(
@@ -232,6 +245,23 @@ class DimensionPlanner:
                         },
                     }
                 )
+            if isinstance(root, RelationScan) and self.is_identity_member_lookup(
+                level, binding, dim_def
+            ):
+                # The catalog describes these very source rows. Read its selected
+                # attributes directly instead of validating membership by self-join.
+                extra_columns = tuple(
+                    (
+                        output_id,
+                        source_columns[dim_columns[member_id]["sourceColumnId"]][
+                            "name"
+                        ],
+                    )
+                    for output_id, member_id in outputs
+                )
+                root = replace(root, columns=(*root.columns, *extra_columns))
+                scans[0] = root
+                continue
             join = LookupJoin(
                 root, scan, mappings, tuple(outputs), "__match_" + str(index)
             )
@@ -251,6 +281,41 @@ class DimensionPlanner:
             tuple(lookups),
             tuple(joins),
             projection,
+        )
+
+    @staticmethod
+    def is_identity_member_lookup(level, binding, catalog):
+        definition = level["definition"]
+        population = definition["population"]
+        if (
+            population["operation"] != "source"
+            or binding["memberCatalogId"] != level.get("memberCatalogId")
+            or catalog["sourceId"] != population["sourceId"]
+            or catalog.get("calendarResolution")
+        ):
+            return False
+        actual_transform = {
+            key: value
+            for key, value in (population.get("inputTransform") or {}).items()
+            if value is not None
+        }
+        if actual_transform != (
+            member_population_transform(binding["memberCatalogId"], catalog) or {}
+        ):
+            return False
+        population_columns = {
+            c["grainColumnId"]: c["populationRef"].get("columnId")
+            for c in definition["grain"]["columns"]
+        }
+        member_columns = {
+            c["columnId"]: c["sourceColumnId"] for c in catalog["columns"]
+        }
+        return all(
+            population_columns.get(
+                m.get("grainColumnId") or m.get("populationColumnId")
+            )
+            == member_columns[m["memberColumnId"]]
+            for m in binding["keyMappings"]
         )
 
     @staticmethod

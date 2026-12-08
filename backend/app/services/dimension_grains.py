@@ -1,8 +1,7 @@
 """Adapt source-backed Dimensions to the existing grain engine without duplicate authoring."""
 
-from copy import deepcopy
-
 from ..engine.sql.contracts import digest
+from ..engine.populations.inputs import member_population_transform
 from ..schemas.dimensions import DimensionInput
 
 
@@ -14,23 +13,9 @@ def dimension_grain(dimension):
     definition = dimension["definition"]
     columns = {column["columnId"]: column for column in definition["columns"]}
     keys = definition["keyColumnIds"]
-    transform = {"objectId": dimension["objectId"]}
-    if definition.get("pivot"):
-        transform["pivot"] = definition["pivot"]
-    filters = deepcopy(definition.get("filters"))
-
-    def remap(node):
-        if node["type"] == "group":
-            for child in node["children"]:
-                remap(child)
-        else:
-            node["columnId"] = columns[node["columnId"]]["sourceColumnId"]
-
-    if filters:
-        remap(filters["root"])
-        transform["filters"] = filters
+    transform = member_population_transform(dimension["objectId"], definition)
     population = {"operation": "source", "sourceId": definition["sourceId"]}
-    if len(transform) > 1:
+    if transform:
         population["inputTransform"] = transform
     return DimensionInput.model_validate(
         {

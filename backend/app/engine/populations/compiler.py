@@ -125,7 +125,36 @@ class DimensionSqlRenderer(ClickHouseCompiler):
         selected = ", ".join(
             q(c["columnId"]) + " AS " + q(c["name"]) for c in plan.schema.columns
         )
-        ast = parse_one(f"SELECT DISTINCT {selected} FROM ({query})", read="clickhouse")
+        root = plan.root
+        if isinstance(root, RelationScan) and not any(
+            (
+                root.query,
+                root.input_pipeline,
+                root.transform,
+                root.filters,
+                root.generation,
+            )
+        ):
+            # Physical input types already establish nullability. Stable IDs are
+            # metadata references, so no intermediate ID projection is needed.
+            physical_columns = dict(root.columns)
+            selected = ", ".join(
+                q(physical_columns[c["columnId"]])
+                + (
+                    " AS " + q(c["name"])
+                    if physical_columns[c["columnId"]] != c["name"]
+                    else ""
+                )
+                for c in plan.schema.columns
+            )
+            ast = parse_one(
+                f"SELECT DISTINCT {selected} FROM {self.table(root.table_name)}",
+                read="clickhouse",
+            )
+        else:
+            ast = parse_one(
+                f"SELECT DISTINCT {selected} FROM ({query})", read="clickhouse"
+            )
         return ExecutionPlan(
             ast,
             tuple([*self.input_checks, *checks]),

@@ -13,7 +13,7 @@ from ..core.metadata import utc_now
 from ..engine.sql.storage import owner
 from ..repositories.metadata import metadata_repositories
 from ..repositories.metadata.criteria import ArtifactLookup, RunLookup
-from .sql import quote_literal as lit, quote_identifier as q
+from .sql import owned_view_ddl, quote_literal as lit, quote_identifier as q
 from .source_retirement import SourceCopyRetirement
 from .source_output_views import SourceOutputViews
 
@@ -98,10 +98,6 @@ class SourceValueStorage:
         await self.warehouse.run(copy)
         return artifact["sourceCloneName"]
 
-    @staticmethod
-    def view_query(artifact, query):
-        return f"SELECT * FROM ({query}) AS {q('__semantic_owner_' + artifact['artifactId'])}"
-
     def owns_view(self, client, name, expected_owner):
         info = self.warehouse.table_info(client, name)
         if not info or info[0] != "View":
@@ -132,10 +128,9 @@ class SourceValueStorage:
             if self.warehouse.table_info(client, artifact["physicalName"]):
                 raise Conflict("The source output view already exists.")
             client.command(
-                f"CREATE VIEW {view} AS {self.view_query(artifact, compiled.sql)}",
+                owned_view_ddl(view, compiled.sql, owner(artifact)),
                 settings=settings,
             )
-            client.command(f"ALTER TABLE {view} MODIFY COMMENT {lit(owner(artifact))}")
             types = client.query(
                 f"SELECT * FROM {view} LIMIT 0", settings=settings
             ).column_types
@@ -249,10 +244,12 @@ class SourceValueStorage:
             )
             self.refresh_managed_view(client, artifact)
             client.command(
-                f"CREATE OR REPLACE VIEW {self.warehouse.qualify(artifact['physicalName'])} AS {self.view_query(artifact, live_query)}"
-            )
-            client.command(
-                f"ALTER TABLE {self.warehouse.qualify(artifact['physicalName'])} MODIFY COMMENT {lit(owner(artifact))}"
+                owned_view_ddl(
+                    self.warehouse.qualify(artifact["physicalName"]),
+                    live_query,
+                    owner(artifact),
+                    replace=True,
+                )
             )
 
         await self.warehouse.run(exchange)
