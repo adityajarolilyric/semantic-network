@@ -84,6 +84,13 @@ def dimension_columns(dimension, objects):
             continue
         for column in catalog["definition"]["columns"]:
             if column["columnId"] in binding["selectedAttributeColumnIds"]:
+                if any(
+                    c["populationRef"].get("memberCatalogId")
+                    == binding["memberCatalogId"]
+                    and c["populationRef"].get("memberColumnId") == column["columnId"]
+                    for c in definition["grain"]["columns"]
+                ):
+                    continue
                 columns.append(
                     {
                         "columnId": "da_"
@@ -99,4 +106,5 @@ def dimension_columns(dimension, objects):
                         "memberColumnId": column["columnId"],
                     }
                 )
-    return columns
+    hidden = set(definition.get("hiddenColumnIds", []))
+    return [c for c in columns if c["columnId"] not in hidden]

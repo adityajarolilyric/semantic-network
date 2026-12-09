@@ -89,6 +89,8 @@ export type GrainColumn = {
     columnId?: string | null
     sourceGrainColumnId?: string | null
     sourceOutputColumnId?: string | null
+    memberCatalogId?: string | null
+    memberColumnId?: string | null
   }
 }
 export type PopulationAttribute = {
@@ -126,6 +128,7 @@ export type Dimension = Semantic & {
   memberCatalog?: DimensionMembers['definition'] | null
   isTimeDim?: boolean
   definition: {
+    hiddenColumnIds?: string[]
     population: Population
     grain: { keyIds: string[]; columns: GrainColumn[] }
     populationAttributes?: PopulationAttribute[]

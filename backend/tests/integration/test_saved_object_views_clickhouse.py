@@ -266,6 +266,23 @@ def test_location_save_updates_its_view_and_preview_does_not_compile(
     monkeypatch.setattr(
         client.app.state.container.object_views.planner, "compile", cannot_compile
     )
+
+    async def cannot_read_warehouse(*args, **kwargs):
+        raise AssertionError("Saved schema must come from Mongo metadata")
+
+    with monkeypatch.context() as metadata_only:
+        metadata_only.setattr(
+            client.app.state.container.object_views.storage.warehouse,
+            "run",
+            cannot_read_warehouse,
+        )
+        saved_schema = client.get(BASE + "/dimensions/" + owner["objectId"] + "/schema")
+        assert saved_schema.status_code == 200, saved_schema.text
+        assert [c["name"] for c in saved_schema.json()["columns"]] == [
+            "Location ID",
+            "zone",
+            "city",
+        ]
     preview = client.get(BASE + "/dimension-members/Location/preview")
     assert preview.status_code == 200, preview.text
     assert preview.json()["rowCount"] == 2

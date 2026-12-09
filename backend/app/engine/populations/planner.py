@@ -56,10 +56,12 @@ class DimensionPlanner:
         selections = [
             (c["grainColumnId"], c["populationRef"])
             for c in definition["grain"]["columns"]
+            if not c["populationRef"].get("memberCatalogId")
         ]
         selections += [
             (a["columnId"], a["populationRef"])
             for a in definition.get("populationAttributes", [])
+            if not a["populationRef"].get("memberCatalogId")
         ]
         schema, scans, joins = [], [], []
         if projection:
@@ -72,6 +74,7 @@ class DimensionPlanner:
             invalid("Choose at least one population factor.")
         for factor in factors:
             relation = relations[factor["sourceId"]]
+            dimension_factor = objects[factor["sourceId"]]["kind"] == "dimension"
             pipeline = None
             if population.get("inputTransform"):
                 effective = effective_calendar_objects(
@@ -145,7 +148,7 @@ class DimensionPlanner:
                     input_pipeline=pipeline,
                     query=relation.get("query"),
                     generation=relation.get("generationToken", relation["artifactId"])
-                    if projection
+                    if (projection or dimension_factor)
                     and not relation.get("query")
                     and relation.get("storageMode")
                     not in {"current", "source", "source_input", "object_view"}
@@ -221,18 +224,32 @@ class DimensionPlanner:
             for dim_id in binding["selectedAttributeColumnIds"]:
                 dim_column = dim_columns[dim_id]
                 source_column = source_columns[dim_column["sourceColumnId"]]
+                promoted = next(
+                    (
+                        c
+                        for c in definition["grain"]["columns"]
+                        if c["populationRef"].get("memberCatalogId")
+                        == binding["memberCatalogId"]
+                        and c["populationRef"].get("memberColumnId") == dim_id
+                    ),
+                    None,
+                )
                 cid = (
-                    "da_"
-                    + digest([level["objectId"], binding["memberCatalogId"], dim_id])[
-                        :28
-                    ]
+                    promoted["grainColumnId"]
+                    if promoted
+                    else (
+                        "da_"
+                        + digest(
+                            [level["objectId"], binding["memberCatalogId"], dim_id]
+                        )[:28]
+                    )
                 )
                 outputs.append((cid, dim_id))
                 schema.append(
                     {
                         **source_column,
                         "columnId": cid,
-                        "name": dim_column["name"],
+                        "name": promoted["name"] if promoted else dim_column["name"],
                         "displayName": dim_column["displayName"],
                         "role": "attribute",
                         "ownerName": dimension["name"],
@@ -270,6 +287,21 @@ class DimensionPlanner:
             root = join
         if definition.get("filters"):
             root = Filter(root, definition["filters"], tuple(schema))
+        hidden = set(definition.get("hiddenColumnIds", []))
+        schema = [c for c in schema if c["columnId"] not in hidden]
+        keys = set(definition["grain"]["keyIds"])
+        if not keys <= {c["columnId"] for c in schema}:
+            invalid(
+                "Final grain keys must be selected, exposed population or enriched columns."
+            )
+        for column in schema:
+            column["role"] = "key" if column["columnId"] in keys else "attribute"
+        if hidden or any(
+            c["populationRef"].get("memberCatalogId")
+            for c in definition["grain"]["columns"]
+        ):
+            positions = {cid: i for i, cid in enumerate(definition["grain"]["keyIds"])}
+            schema.sort(key=lambda c: positions.get(c["columnId"], len(positions)))
         self.assign_output_names(schema)
         if len(schema) > 2000:
             invalid("Planning output exceeds 2000 columns.")

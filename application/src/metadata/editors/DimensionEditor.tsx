@@ -2,6 +2,8 @@ import { saveBeforePreview } from './savedPreview'
 import { ViewSqlButton } from '../../components/ViewSqlButton'
 import { useDimensionCatalog } from '../useDimensionCatalog'
 import { usePopulationInputColumns } from './usePopulationInputColumns'
+import { usePopulationSources } from './usePopulationSources'
+import { DimensionOutputEditor } from './DimensionOutputEditor'
 import { FilterEditor } from './FilterEditor'
 import { TransformationsPanel } from './TransformationsPanel'
 import { useFilterColumns } from './useFilterColumns'
@@ -40,11 +42,41 @@ export function DimensionEditor({
   const actionInFlight = useRef(false)
 
   const d = value.definition
-  const update = (patch: Partial<typeof d>) => set({ ...value, definition: { ...d, ...patch } })
+  const update = (patch: Partial<typeof d>) => {
+    const definition = { ...d, ...patch }
+    const columns = definition.grain.columns.filter(
+      (c) =>
+        !c.populationRef.memberCatalogId ||
+        definition.memberBindings.some(
+          (b) =>
+            b.memberCatalogId === c.populationRef.memberCatalogId &&
+            b.selectedAttributeColumnIds.includes(c.populationRef.memberColumnId ?? ''),
+        ),
+    )
+    const available = new Set([
+      ...columns.map((c) => c.grainColumnId),
+      ...(definition.populationAttributes ?? []).map((a) => a.columnId),
+    ])
+    definition.grain = {
+      ...definition.grain,
+      columns,
+      keyIds: definition.grain.keyIds.filter((id) => available.has(id)),
+    }
+    if (definition.hiddenColumnIds)
+      definition.hiddenColumnIds = definition.hiddenColumnIds.filter((id) => available.has(id))
+    set({ ...value, definition })
+  }
   const p = d.population
   const savedDimension =
     data.dimensions.find((dimension) => dimension.objectId === initial.objectId) ?? initial
   function savedSourceKey(sourceId: string, columnId: string) {
+    const inputDimension = data.dimensions.find((dimension) => dimension.objectId === sourceId)
+    const inputPopulation = inputDimension?.definition.population
+    const originalSource =
+      inputPopulation?.operation === 'source' ? inputPopulation.sourceId : sourceId
+    const originalColumn =
+      inputDimension?.definition.grain.columns.find((column) => column.grainColumnId === columnId)
+        ?.populationRef.columnId ?? columnId
     const population = savedDimension.definition.population
     return savedDimension.definition.grain.columns.find((column) => {
       const source =
@@ -54,11 +86,23 @@ export function DimensionEditor({
             ? population.factors.find((factor) => factor.factorId === column.populationRef.factorId)
                 ?.sourceId
             : undefined
-      return source === sourceId && column.populationRef.columnId === columnId
+      return (
+        (source === sourceId && column.populationRef.columnId === columnId) ||
+        (source === originalSource && column.populationRef.columnId === originalColumn)
+      )
     })?.grainColumnId
   }
   const cols = d.grain.columns
   const attrs = d.populationAttributes ?? []
+  const keyIdsFor = (columns: GrainColumn[]) =>
+    columns
+      .filter(
+        (c) =>
+          !(d.hiddenColumnIds ?? []).includes(c.grainColumnId) &&
+          (d.grain.keyIds.includes(c.grainColumnId) ||
+            !cols.some((old) => old.grainColumnId === c.grainColumnId)),
+      )
+      .map((c) => c.grainColumnId)
   const [remapPopulation, setRemapPopulation] = useState(
     () =>
       editing &&
@@ -66,7 +110,8 @@ export function DimensionEditor({
         (column) =>
           !column.populationRef.columnId &&
           !column.populationRef.sourceGrainColumnId &&
-          !column.populationRef.sourceOutputColumnId,
+          !column.populationRef.sourceOutputColumnId &&
+          !(column.populationRef.memberCatalogId && column.populationRef.memberColumnId),
       ),
   )
   const [freshPopulation, setFreshPopulation] = useState(
@@ -86,7 +131,7 @@ export function DimensionEditor({
   const [parentSchemaLoading, setParentSchemaLoading] = useState(false)
   const setColumns = (columns: GrainColumn[]) =>
     update({
-      grain: { columns, keyIds: columns.map((c) => c.grainColumnId) },
+      grain: { columns, keyIds: keyIdsFor(columns) },
       memberBindings:
         d.population.operation === 'distinct_projection'
           ? projectionBindings(parent, columns, d.memberBindings, data.dimensionMembers)
@@ -99,10 +144,13 @@ export function DimensionEditor({
       ? (data.sources.find((s) => s.objectId === p.sourceId)?.definition.columns ?? [])
       : [],
   )
+  const populationSources = usePopulationSources(data, p, value.objectId, base)
   const sourceCols = (sourceId: string) =>
-    p.operation === 'source' && p.sourceId === sourceId && populationInput.configured
-      ? populationInput.columns
-      : (data.sources.find((s) => s.objectId === sourceId)?.definition.columns ?? [])
+    p.operation === 'cartesian_product'
+      ? (populationSources.items.find((s) => s.objectId === sourceId)?.definition.columns ?? [])
+      : p.operation === 'source' && p.sourceId === sourceId && populationInput.configured
+        ? populationInput.columns
+        : (data.sources.find((s) => s.objectId === sourceId)?.definition.columns ?? [])
   const parent =
     p.operation === 'distinct_projection'
       ? dimensionMembers.levels.find((l) => l.objectId === p.sourceDimensionId)
@@ -151,7 +199,9 @@ export function DimensionEditor({
       <Checks
         label={
           'Population attributes from ' +
-          (data.sources.find((s) => s.objectId === sourceId)?.name ?? 'table')
+          (populationSources.items.find((s) => s.objectId === sourceId)?.name ??
+            data.sources.find((s) => s.objectId === sourceId)?.name ??
+            'table')
         }
         bulk
         items={sourceCols(sourceId).map((c) => ({
@@ -269,6 +319,7 @@ export function DimensionEditor({
       populationAttributes: [],
       memberBindings: [],
       filters: null,
+      hiddenColumnIds: [],
     })
   }
   const mappingOptions: PopulationMappingOption[] =
@@ -282,7 +333,8 @@ export function DimensionEditor({
         ? p.factors.flatMap((factor) =>
             sourceCols(factor.sourceId).map((column) => ({
               label:
-                (data.sources.find((source) => source.objectId === factor.sourceId)?.name ?? '') +
+                (populationSources.items.find((source) => source.objectId === factor.sourceId)
+                  ?.name ?? '') +
                 ' · ' +
                 column.name,
               nullable: column.nullable,
@@ -290,10 +342,12 @@ export function DimensionEditor({
             })),
           )
         : [
-            ...(parent?.definition.grain.columns ?? []).map((column) => ({
-              label: column.name,
-              reference: { sourceGrainColumnId: column.grainColumnId },
-            })),
+            ...(parent?.definition.grain.columns ?? [])
+              .filter((c) => !parent?.definition.hiddenColumnIds?.includes(c.grainColumnId))
+              .map((column) => ({
+                label: column.name,
+                reference: { sourceGrainColumnId: column.grainColumnId },
+              })),
             ...parentAttributes.map((column) => ({
               label: column.label,
               reference: { sourceOutputColumnId: column.value },
@@ -316,8 +370,10 @@ export function DimensionEditor({
           <div className="measure-type-switch">
             {(
               [
-                ['source', 'From a Table'],
-                ['cartesian_product', 'From Multiple Tables'],
+                ...(p.operation === 'source'
+                  ? [['source', 'Source-backed Dimension'] as const]
+                  : []),
+                ['cartesian_product', 'From Multiple Dimensions'],
                 ['distinct_projection', 'From Existing Dimension'],
               ] as const
             ).map(([operation, label]) => (
@@ -420,8 +476,14 @@ export function DimensionEditor({
         )}
         {p.operation === 'cartesian_product' && (
           <>
+            {populationSources.loading && <p role="status">Loading Dimension output columns…</p>}
+            {populationSources.error && (
+              <p role="alert" className="meta-error">
+                {populationSources.error}
+              </p>
+            )}
             <div className="meta-factors">
-              {data.sources
+              {populationSources.items
                 .filter((s) => s.definition.inScope)
                 .map((source) => {
                   const factor = p.factors.find((f) => f.sourceId === source.objectId)
@@ -480,7 +542,7 @@ export function DimensionEditor({
                         <div className="meta-grid">
                           <Checks
                             label={'Keys from ' + source.name}
-                            items={source.definition.columns.map((c) => ({
+                            items={sourceCols(source.objectId).map((c) => ({
                               value: c.columnId,
                               label: c.name,
                               disabled:
@@ -506,7 +568,7 @@ export function DimensionEditor({
                                     )?.grainColumnId ??
                                     savedSourceKey(source.objectId, id) ??
                                     'g_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12),
-                                  name: source.definition.columns.find((c) => c.columnId === id)!
+                                  name: sourceCols(source.objectId).find((c) => c.columnId === id)!
                                     .name,
                                   populationRef: { factorId: factor.factorId, columnId: id },
                                 })),
@@ -530,7 +592,7 @@ export function DimensionEditor({
                                       : f,
                                   ),
                                 },
-                                grain: { columns, keyIds: columns.map((c) => c.grainColumnId) },
+                                grain: { columns, keyIds: keyIdsFor(columns) },
                                 memberBindings: [],
                               })
                             }}
@@ -905,6 +967,14 @@ export function DimensionEditor({
                 )
               })}
           </>
+        )}
+        {(d.memberBindings.some((b) => b.selectedAttributeColumnIds.length > 0) ||
+          !!d.hiddenColumnIds?.length) && (
+          <DimensionOutputEditor
+            value={value}
+            base={base}
+            onChange={(definition) => set({ ...value, definition })}
+          />
         )}
         <TransformationsPanel
           label="Dimension transformations"

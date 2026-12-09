@@ -42,6 +42,22 @@ async def setup():
             "objectId": "pl_main",
             "name": "Planning",
             "displayName": "Planning",
+            "memberCatalogId": "raw_members",
+            "memberCatalog": {
+                "sourceId": "raw",
+                "columns": [
+                    {
+                        "columnId": cid,
+                        "sourceColumnId": cid,
+                        "name": cid,
+                        "displayName": cid,
+                    }
+                    for cid in ("product", "attribute")
+                ],
+                "keyColumnIds": ["product"],
+                "labelColumnId": "product",
+                "attributeColumnIds": ["product", "attribute"],
+            },
             "definition": {
                 "population": {"operation": "source", "sourceId": "raw"},
                 "grain": {
@@ -242,6 +258,7 @@ async def test_new_preview_remains_unsaved_and_stale_commit_is_rejected():
                 if k in original
             },
             "objectId": "unsaved_level",
+            "memberCatalogId": "unsaved_members",
             "name": "Unsaved",
         }
     )

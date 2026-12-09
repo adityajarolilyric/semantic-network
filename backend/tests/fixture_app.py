@@ -20,6 +20,11 @@ from backend.app.api.base import RevisionResourceAPI
 
 def create_fixture_app(*args, **kwargs):
     app = production_app(*args, **kwargs)
+    # Historical engine fixtures author raw populations from the retired flow.
+    # Production authoring always enforces Dimension-only derived populations.
+    app.state.container.dimensions.validate_population_inputs = (
+        lambda document, objects: None
+    )
     router = APIRouter(prefix="/api/v1/models", include_in_schema=False)
 
     @router.post("", status_code=201, response_model=ModelDocument)

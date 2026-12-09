@@ -55,6 +55,54 @@ const ready = {
 }
 afterEach(() => vi.restoreAllMocks())
 
+it('does not ask to remap a saved enriched grain and preserves its hidden lookup fields', async () => {
+  const enriched = structuredClone(initial)
+  enriched.definition.grain.columns.push({
+    grainColumnId: 'brand_key',
+    name: 'Brand',
+    populationRef: { memberCatalogId: 'members', memberColumnId: 'brand' },
+  })
+  enriched.definition.grain.keyIds = ['brand_key']
+  enriched.definition.hiddenColumnIds = ['product']
+  enriched.definition.memberBindings = [
+    {
+      memberCatalogId: 'members',
+      keyMappings: [{ grainColumnId: 'product', memberColumnId: 'id' }],
+      selectedAttributeColumnIds: ['brand'],
+    },
+  ]
+  const save = vi.fn(async () => {})
+  render(
+    <DimensionEditor
+      initial={enriched}
+      data={data()}
+      editing
+      busy={false}
+      onSave={save}
+      onCancel={vi.fn()}
+    />,
+  )
+  expect(screen.queryByText('Map existing fields to the new population')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(save).toHaveBeenCalledWith(enriched)
+})
+
+it('still asks to remap a field with an incomplete enrichment reference', () => {
+  const incomplete = structuredClone(initial)
+  incomplete.definition.grain.columns[0].populationRef = { memberCatalogId: 'members' }
+  render(
+    <DimensionEditor
+      initial={incomplete}
+      data={data()}
+      editing
+      busy={false}
+      onSave={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  )
+  expect(screen.getByText('Map existing fields to the new population')).toBeVisible()
+})
+
 it('Save commits metadata without building a physical table', async () => {
   const build = vi.spyOn(metadataApi, 'managedOperation')
   const save = vi.fn(async () => {})
@@ -122,7 +170,7 @@ it('Cancel does not persist the proposed Dimension', async () => {
   expect(save).not.toHaveBeenCalled()
 })
 
-it('shows creation-style key and attribute selection after changing to multiple tables', async () => {
+it('shows semantic Dimension keys and attributes after changing population strategy', async () => {
   const save = vi.fn(async (_value: Dimension) => {})
   const snapshot = data()
   snapshot.sources[0].definition.columns.push({
@@ -131,10 +179,20 @@ it('shows creation-style key and attribute selection after changing to multiple 
     physicalType: 'String',
     nullable: false,
   })
+  snapshot.dimensions.push({
+    ...initial,
+    ...{ modelId: 'm', revisionId: 'r', version: 1, createdAt: '', updatedAt: '' },
+    objectId: 'dimension_products',
+    name: 'Products',
+  })
+  vi.spyOn(metadataApi, 'request').mockResolvedValue({
+    columns: snapshot.sources[0].definition.columns,
+  })
   render(
     <DimensionEditor
       initial={initial}
       data={snapshot}
+      base="/models/m/revisions/r"
       editing
       busy={false}
       onSave={save}
@@ -142,11 +200,12 @@ it('shows creation-style key and attribute selection after changing to multiple 
     />,
   )
   const user = userEvent.setup()
-  expect(screen.getByRole('radio', { name: 'From a Table' })).toBeChecked()
-  await user.click(screen.getByRole('radio', { name: 'From Multiple Tables' }))
+  expect(screen.getByRole('radio', { name: 'Source-backed Dimension' })).toBeChecked()
+  await user.click(screen.getByRole('radio', { name: 'From Multiple Dimensions' }))
   await user.click(screen.getByLabelText('Include Products'))
   expect(screen.queryByText('Map existing fields to the new population')).not.toBeInTheDocument()
   const keys = screen.getByRole('group', { name: 'Keys from Products' })
+  await within(keys).findByLabelText('product')
   const attributes = screen.getByRole('group', { name: 'Population attributes from Products' })
   expect(within(keys).getByLabelText('product')).not.toBeChecked()
   await user.click(within(keys).getByLabelText('product'))

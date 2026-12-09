@@ -453,7 +453,7 @@ class ObjectViewService:
             network_run_id=network_run_id,
         )
 
-    async def preview(self, model, revision, object_id, sql_only=False):
+    async def saved_artifact(self, model, revision, object_id):
         repositories = metadata_repositories(self.store.repository)
         document = await repositories.objects.require(
             ObjectLookup(model_id=model, revision_id=revision, object_id=object_id),
@@ -488,6 +488,18 @@ class ObjectViewService:
             raise Conflict(
                 "An input definition changed. Save this object before Preview, or rebuild the Semantic Network."
             )
+        return document, artifact
+
+    async def schema(self, model, revision, object_id):
+        document, artifact = await self.saved_artifact(model, revision, object_id)
+        return {
+            "objectId": document["objectId"],
+            "version": document["version"],
+            "columns": artifact["columns"],
+        }
+
+    async def preview(self, model, revision, object_id, sql_only=False):
+        _, artifact = await self.saved_artifact(model, revision, object_id)
         if sql_only:
             return {"sql": self.storage.read_sql(artifact), "dialect": "clickhouse"}
         read_id = "read_" + uuid4().hex

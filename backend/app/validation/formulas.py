@@ -61,6 +61,8 @@ class FormulaRules:
                     {
                         c["grainColumnId"]
                         for c in level["definition"]["grain"]["columns"]
+                        if c["grainColumnId"]
+                        not in level["definition"].get("hiddenColumnIds", [])
                     },
                     "definition.formula.expression",
                 )

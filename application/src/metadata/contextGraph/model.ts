@@ -268,7 +268,9 @@ export function buildContextGraph(data: Snapshot, baseDimensionId: string | null
     else if (population.operation === 'cartesian_product')
       for (const factor of population.factors)
         addEdge(
-          nodeId('table', factor.sourceId),
+          data.dimensions.some((d) => d.objectId === factor.sourceId)
+            ? nodeId('dimension', factor.sourceId)
+            : nodeId('table', factor.sourceId),
           target,
           'population',
           'A factor in the configured Cartesian population.',

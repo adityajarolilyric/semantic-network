@@ -1,13 +1,6 @@
-import json
 from dataclasses import dataclass
-from hashlib import sha256
 from typing import Any
-
-
-def digest(value):
-    return sha256(
-        json.dumps(value, sort_keys=True, separators=(",", ":"), default=str).encode()
-    ).hexdigest()
+from ...core.digests import digest as digest
 
 
 @dataclass(frozen=True)

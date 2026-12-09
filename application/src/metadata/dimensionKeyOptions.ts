@@ -41,10 +41,10 @@ export function dimensionKeyOptions(
     }
     const population = current.definition.population
     const ref = column.populationRef
+    if (ref.memberCatalogId)
+      return ref.memberCatalogId === dimension.objectId && ref.memberColumnId === memberColumnId
     if (population.operation === 'distinct_projection') {
-      const parent = data.dimensions.find(
-        (p) => p.objectId === population.sourceDimensionId,
-      )
+      const parent = data.dimensions.find((p) => p.objectId === population.sourceDimensionId)
       const parentColumn = parent?.definition.grain.columns.find(
         (c) => c.grainColumnId === ref.sourceGrainColumnId,
       )
@@ -54,6 +54,13 @@ export function dimensionKeyOptions(
       population.operation === 'source'
         ? population.sourceId
         : population.factors.find((f) => f.factorId === ref.factorId)?.sourceId
+    const factorDimension = data.dimensions.find((d) => d.objectId === sourceId)
+    if (factorDimension) {
+      const parentColumn = factorDimension.definition.grain.columns.find(
+        (c) => c.grainColumnId === ref.columnId,
+      )
+      return !!parentColumn && matches(factorDimension, parentColumn, seen, true)
+    }
     const source = data.sources.find((s) => s.objectId === sourceId)
     const sourceColumn = source?.definition.columns.find((c) => c.columnId === ref.columnId)
     if (!sourceColumn || !keySourceColumn) return false

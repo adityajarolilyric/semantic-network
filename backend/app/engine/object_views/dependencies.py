@@ -22,6 +22,8 @@ def references(document, objects):
             target = owners.get(value, value)
             if target in by_id and target != document["objectId"]:
                 ids.add(target)
+        elif key == "sourceId" and by_id.get(value, {}).get("kind") == "dimension":
+            ids.add(value)
 
     visit(definition)
     return ids

@@ -3,9 +3,13 @@ import { metadataApi } from '../api'
 import type { FilterColumn } from './FilterEditor'
 
 /** Schema analysis only; editing a predicate never triggers a build or another schema request. */
-export function useFilterColumns(path: string | undefined, payload: unknown, enabled: boolean) {
+export function useFilterColumns<Column extends FilterColumn = FilterColumn>(
+  path: string | undefined,
+  payload: unknown,
+  enabled: boolean,
+) {
   const signature = JSON.stringify(payload)
-  const [state, setState] = useState<{ columns: FilterColumn[]; loading: boolean; error: string }>({
+  const [state, setState] = useState<{ columns: Column[]; loading: boolean; error: string }>({
     columns: [],
     loading: false,
     error: '',
@@ -16,7 +20,7 @@ export function useFilterColumns(path: string | undefined, payload: unknown, ena
     setState({ columns: [], loading: true, error: '' })
     const timer = setTimeout(() => {
       void metadataApi
-        .request<{ columns: FilterColumn[] }>(
+        .request<{ columns: Column[] }>(
           path,
           'POST',
           JSON.parse(signature),

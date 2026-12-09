@@ -101,8 +101,9 @@ def test_source_attributes_build_and_stale_detection(clickhouse_app):
         BASE + "/dimensions/pl_main", json=payload, headers={"If-Match": "1"}
     )
     assert response.status_code == 200, response.text
-    stale = table(client, "pl_main")
-    assert stale["state"] == "needs_rebuild" and stale["rows"] == data["rows"]
+    # Source-backed Dimensions publish their new saved view during Save.
+    updated = table(client, "pl_main")
+    assert updated["state"] == "ready" and updated["rows"] == [["P1"], ["P2"]]
     assert build(client, "pl_main", 2)["state"] == "succeeded"
     assert table(client, "pl_main")["rows"] == [["P1"], ["P2"]]
 
@@ -753,16 +754,15 @@ def test_cartesian_daily_time_selected_as_week_distinct(clickhouse_app):
         }
     ]
     preview = client.post(BASE + "/dimensions/preview/population", json=payload)
-    # Population preview can show the conflicting distinct rows; Build enforces
-    # grain uniqueness before activating a physical planning table.
+    # Draft preview can show conflicting rows. Save validates the candidate view
+    # before replacing the prior saved output; no invalid build is published.
     assert preview.status_code == 200, preview.text
     assert preview.json()["estimatedRows"] == 8
     response = client.put(
         BASE + "/dimensions/pl_main", json=payload, headers={"If-Match": "1"}
     )
-    assert response.status_code == 200, response.text
-    failed = build(client, "pl_main", version=2)
-    assert failed["error"]["code"] == "duplicate_planning_key", failed
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "duplicate_planning_key"
     assert table(client, "pl_main")["rowCount"] == 4
 
 

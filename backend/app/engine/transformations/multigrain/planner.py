@@ -206,6 +206,8 @@ class TransactionResolutionPlanner:
         columns, used = [], set()
         for col in self.level["definition"]["grain"]["columns"]:
             cid = col["grainColumnId"]
+            if cid not in self.level["definition"]["grain"]["keyIds"]:
+                continue
             columns.append(
                 {
                     "columnId": key_id(self.tx["objectId"], cid),

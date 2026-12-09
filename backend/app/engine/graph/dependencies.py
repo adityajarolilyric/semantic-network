@@ -15,6 +15,12 @@ def ordered_dimensions(objects):
             if population["operation"] == "distinct_projection"
             else set()
         )
+        if population["operation"] == "cartesian_product":
+            parents |= {
+                f["sourceId"]
+                for f in population["factors"]
+                if f["sourceId"] in dimensions
+            }
         if not parents <= dimensions.keys():
             raise Conflict(
                 "Dimension dependencies contain a cycle or a missing parent."

@@ -1,6 +1,7 @@
 from typing import Annotated, Literal, Union
 
 from pydantic import Field, model_serializer, model_validator
+from ..core.digests import digest
 
 from .common import DocumentMetadata, Identifier, Name, Schema, SemanticInput, unique
 from .dimension_members import DimensionMembersDefinition
@@ -10,6 +11,8 @@ from .transactions import CalendarResolution
 
 
 class PopulationFactor(Schema):
+    """An explicit scoped Source or semantic Dimension output used as a factor."""
+
     factorId: Identifier
     sourceId: Identifier
     selectedColumnIds: list[Identifier] = Field(min_length=1, max_length=2000)
@@ -74,6 +77,16 @@ class PopulationReference(Schema):
     columnId: Identifier | None = None
     sourceGrainColumnId: Identifier | None = None
     sourceOutputColumnId: Identifier | None = None
+    memberCatalogId: Identifier | None = None
+    memberColumnId: Identifier | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        value = handler(self)
+        for key in ("memberCatalogId", "memberColumnId"):
+            if value.get(key) is None:
+                value.pop(key, None)
+        return value
 
 
 class GrainColumn(Schema):
@@ -144,6 +157,14 @@ class DimensionDefinition(Schema):
     filters: FilterDefinition | None = None
     duplicateKeyPolicy: Literal["reject"] = "reject"
     nullKeyPolicy: Literal["reject"] = "reject"
+    hiddenColumnIds: list[Identifier] = Field(default_factory=list, max_length=2000)
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        value = handler(self)
+        if not value.get("hiddenColumnIds"):
+            value.pop("hiddenColumnIds", None)
+        return value
 
     @model_validator(mode="after")
     def validate_population_refs(self):
@@ -161,6 +182,8 @@ class DimensionDefinition(Schema):
                 c.populationRef.columnId,
                 c.populationRef.sourceGrainColumnId
                 or c.populationRef.sourceOutputColumnId,
+                c.populationRef.memberCatalogId,
+                c.populationRef.memberColumnId,
             )
             for c in [*self.grain.columns, *self.populationAttributes]
         ]
@@ -170,7 +193,29 @@ class DimensionDefinition(Schema):
             )
         for col in [*self.grain.columns, *self.populationAttributes]:
             ref = col.populationRef
-            if isinstance(self.population, ProjectionPopulation):
+            if ref.memberCatalogId or ref.memberColumnId:
+                binding = next(
+                    (
+                        b
+                        for b in self.memberBindings
+                        if b.memberCatalogId == ref.memberCatalogId
+                    ),
+                    None,
+                )
+                valid = bool(
+                    isinstance(col, GrainColumn)
+                    and binding
+                    and ref.memberColumnId in binding.selectedAttributeColumnIds
+                    and not any(
+                        (
+                            ref.factorId,
+                            ref.columnId,
+                            ref.sourceGrainColumnId,
+                            ref.sourceOutputColumnId,
+                        )
+                    )
+                )
+            elif isinstance(self.population, ProjectionPopulation):
                 valid = (
                     (
                         (ref.sourceGrainColumnId is not None)
@@ -211,6 +256,24 @@ class DimensionInput(SemanticInput):
 
     @model_validator(mode="after")
     def validate_member_catalog(self):
+        definition = self.definition
+        available = {c.grainColumnId for c in definition.grain.columns}
+        available |= {c.columnId for c in definition.populationAttributes}
+        available |= {
+            "da_" + digest([self.objectId, b.memberCatalogId, cid])[:28]
+            for b in definition.memberBindings
+            for cid in b.selectedAttributeColumnIds
+        }
+        if not set(definition.grain.keyIds) <= available:
+            raise ValueError(
+                "grain keys must reference selected population or enriched columns"
+            )
+        if not set(definition.hiddenColumnIds) <= available or set(
+            definition.hiddenColumnIds
+        ) & set(definition.grain.keyIds):
+            raise ValueError(
+                "Only non-key selected columns can be hidden from the output"
+            )
         if (self.memberCatalog is None) != (self.memberCatalogId is None):
             raise ValueError(
                 "Member catalog identity and metadata must be provided together"

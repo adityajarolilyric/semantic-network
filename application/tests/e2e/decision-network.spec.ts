@@ -105,11 +105,11 @@ test('edits a source Dimension population strategy while keeping connected Trans
   await card.getByRole('button', { name: 'Edit', exact: true }).click()
   const editor = page.getByRole('region', { name: 'Metadata editor' })
   await expect(editor.getByRole('radio', { name: 'From a Table' })).toBeChecked()
-  await editor.getByRole('radio', { name: 'From Multiple Tables' }).click()
-  await editor.getByLabel('Include StrategyOrigin', { exact: true }).check()
-  const keys = editor.getByRole('group', { name: 'Keys from StrategyOrigin' })
+  await editor.getByRole('radio', { name: 'From Multiple Dimensions' }).click()
+  await editor.getByLabel('Include StrategyParent', { exact: true }).check()
+  const keys = editor.getByRole('group', { name: 'Keys from StrategyParent' })
   const attributes = editor.getByRole('group', {
-    name: 'Population attributes from StrategyOrigin',
+    name: 'Population attributes from StrategyParent',
   })
   await expect(keys).toBeVisible()
   await expect(attributes).toBeVisible()

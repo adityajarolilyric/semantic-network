@@ -26,6 +26,9 @@ class DimensionAPI(RevisionResourceAPI):
         )
         self.router.add_api_route("/schema", self.output_schema, methods=["POST"])
         self.router.add_api_route(
+            "/{resource_id}/schema", self.saved_schema, methods=["GET"]
+        )
+        self.router.add_api_route(
             "/{resource_id}/build", self.build_table, methods=["POST"], status_code=202
         )
         self.router.add_api_route("/{resource_id}/table", self.table, methods=["GET"])
@@ -61,6 +64,11 @@ class DimensionAPI(RevisionResourceAPI):
     ):
         return await self.builds.schema(model_id, revision_id, payload)
 
+    async def saved_schema(
+        self, model_id: Identifier, revision_id: Identifier, resource_id: Identifier
+    ):
+        return await self.service.saved_schema(model_id, revision_id, resource_id)
+
     async def save_and_build(
         self,
         model_id: Identifier,
@@ -77,6 +85,9 @@ class DimensionAPI(RevisionResourceAPI):
         payload: DimensionDraftRequest,
         key: str = Header(alias="Idempotency-Key"),
     ):
+        await self.service.validate_population_candidate(
+            model_id, revision_id, payload.definition
+        )
         return await self.builds.submit(
             model_id,
             revision_id,
@@ -97,6 +108,9 @@ class DimensionAPI(RevisionResourceAPI):
         revision_id: Identifier,
         payload: DimensionCommitRequest,
     ):
+        await self.service.validate_population_candidate(
+            model_id, revision_id, payload.definition
+        )
         return await self.builds.commit_draft(
             model_id, revision_id, payload.runId, payload.definition
         )

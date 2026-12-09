@@ -75,7 +75,7 @@ function newObject(kind: Exclude<Kind, 'source'>): ObjectInput {
       ...common,
       kind,
       definition: {
-        population: { operation: 'source', sourceId: '' },
+        population: { operation: 'distinct_projection', sourceDimensionId: '' },
         grain: { keyIds: [], columns: [] },
         memberBindings: [],
       },
@@ -777,7 +777,7 @@ export function MetadataWorkspace({
                                   {operation === 'source'
                                     ? 'From a Table'
                                     : operation === 'cartesian_product'
-                                      ? 'From Multiple Tables'
+                                      ? 'From Multiple Dimensions'
                                       : 'From Existing Dimension'}
                                 </span>
                               </label>

@@ -69,12 +69,20 @@ class DimensionBuildService(Service):
         definition = level["definition"]
         population = definition["population"]
         source_ids = set()
+        parent_ids = set()
         if population["operation"] == "source":
             source_ids.add(population["sourceId"])
         elif population["operation"] == "cartesian_product":
-            source_ids |= {f["sourceId"] for f in population["factors"]}
+            for factor in population["factors"]:
+                target = by_id[factor["sourceId"]]
+                if target["kind"] == "dimension":
+                    parent_ids.add(target["objectId"])
+                else:
+                    source_ids.add(target["objectId"])
         else:
-            parent = by_id[population["sourceDimensionId"]]
+            parent_ids.add(population["sourceDimensionId"])
+        for parent_id in sorted(parent_ids):
+            parent = by_id[parent_id]
             parent_capture = await self.capture_population_inputs(
                 repo,
                 model,

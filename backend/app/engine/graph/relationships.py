@@ -43,7 +43,30 @@ class LevelRelationshipAnalyzer:
             cid = column.get("grainColumnId", column.get("columnId"))
             ref = column["populationRef"]
             tokens = {("level", level_id, cid)}
-            if population["operation"] == "distinct_projection":
+            inherited_time = False
+            if ref.get("memberCatalogId"):
+                catalog = self.dimension_members.get(ref["memberCatalogId"])
+                member = next(
+                    (
+                        c
+                        for c in (catalog or {})
+                        .get("definition", {})
+                        .get("columns", [])
+                        if c["columnId"] == ref["memberColumnId"]
+                    ),
+                    None,
+                )
+                if member:
+                    tokens |= {
+                        ("dimensionMembers", catalog["objectId"], member["columnId"]),
+                        (
+                            "source",
+                            catalog["definition"]["sourceId"],
+                            member["sourceColumnId"],
+                        ),
+                    }
+                    inherited_time = catalog["isTimeDim"]
+            elif population["operation"] == "distinct_projection":
                 parent = self.outputs(
                     population["sourceDimensionId"], seen | {level_id}
                 )
@@ -52,6 +75,7 @@ class LevelRelationshipAnalyzer:
                 )
                 if origin:
                     tokens |= set(origin.tokens)
+                    inherited_time = origin.is_time
             else:
                 source = population.get("sourceId")
                 if population["operation"] == "cartesian_product":
@@ -64,6 +88,17 @@ class LevelRelationshipAnalyzer:
                         None,
                     )
                     source = factor["sourceId"] if factor else None
+                    if (
+                        source in self.levels
+                        and sum(f["sourceId"] == source for f in population["factors"])
+                        == 1
+                    ):
+                        origin = self.outputs(source, seen | {level_id}).get(
+                            ref["columnId"]
+                        )
+                        if origin:
+                            tokens |= set(origin.tokens)
+                            inherited_time = origin.is_time
                     if sum(f["sourceId"] == source for f in population["factors"]) > 1:
                         source = level_id + ":" + ref["factorId"]
                 if source:
@@ -74,7 +109,7 @@ class LevelRelationshipAnalyzer:
             result[cid] = Coordinate(
                 frozenset(tokens),
                 column_id=cid,
-                is_time=cid == definition.get("timeColumnId"),
+                is_time=inherited_time or cid == definition.get("timeColumnId"),
             )
         for binding in definition["memberBindings"]:
             dimension = self.dimension_members.get(binding["memberCatalogId"])
@@ -100,7 +135,22 @@ class LevelRelationshipAnalyzer:
             for dim_id in binding["selectedAttributeColumnIds"]:
                 dc = dim_cols.get(dim_id)
                 if dc:
-                    cid = "da_" + digest([level_id, dimension["objectId"], dim_id])[:28]
+                    promoted = next(
+                        (
+                            c
+                            for c in definition["grain"]["columns"]
+                            if c["populationRef"].get("memberCatalogId")
+                            == dimension["objectId"]
+                            and c["populationRef"].get("memberColumnId") == dim_id
+                        ),
+                        None,
+                    )
+                    cid = (
+                        promoted["grainColumnId"]
+                        if promoted
+                        else "da_"
+                        + digest([level_id, dimension["objectId"], dim_id])[:28]
+                    )
                     result[cid] = Coordinate(
                         frozenset(
                             {
@@ -129,12 +179,22 @@ class LevelRelationshipAnalyzer:
             )
             if time != coordinate.is_time:
                 result[cid] = Coordinate(coordinate.tokens, column_id=cid, is_time=time)
+        hidden = set(definition.get("hiddenColumnIds", []))
+        result = {
+            cid: coordinate for cid, coordinate in result.items() if cid not in hidden
+        }
         self._cache[level_id] = result
         return result
 
     def available(self, level_id):
         result = list(self.outputs(level_id).values())
         for binding in self.levels[level_id]["definition"]["memberBindings"]:
+            if any(
+                (m.get("grainColumnId") or m.get("populationColumnId"))
+                not in self.outputs(level_id)
+                for m in binding["keyMappings"]
+            ):
+                continue  # Internal join keys do not make finer members available at this grain.
             dim = self.dimension_members.get(binding["memberCatalogId"])
             if not dim:
                 continue  # Reference validation reports the missing dimension.

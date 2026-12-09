@@ -101,6 +101,8 @@ class FormulaResolver:
                         column
                         for column in owner["definition"]["grain"]["columns"]
                         if label in {column["name"], column["grainColumnId"]}
+                        and column["grainColumnId"]
+                        not in owner["definition"].get("hiddenColumnIds", [])
                     ]
                     if owner
                     else []

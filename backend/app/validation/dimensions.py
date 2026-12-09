@@ -4,6 +4,7 @@ from ..core.errors import MetadataError
 from ..engine.transformations.dates.calendar import CalendarResolutionPlanner
 from ..engine.sql.contracts import digest
 from ..engine.populations.inputs import population_columns
+from ..domain.dimensions import dimension_columns
 
 
 class DimensionRules:
@@ -68,6 +69,13 @@ class DimensionRules:
                         return self.context.dimension_type(dimension, cid)
             return None
         population, ref = definition["population"], column["populationRef"]
+        if ref.get("memberCatalogId"):
+            catalog = self.context.objects.get(ref["memberCatalogId"])
+            return (
+                self.context.dimension_type(catalog, ref["memberColumnId"])
+                if catalog
+                else None
+            )
         if population["operation"] == "transaction":
             transaction = self.context.objects.get(population["transactionId"])
             source = (
@@ -102,6 +110,9 @@ class DimensionRules:
                 f for f in population["factors"] if f["factorId"] == ref["factorId"]
             )
             source_id = factor["sourceId"]
+            target = self.context.objects.get(source_id)
+            if target and target["kind"] == "dimension":
+                return self.context.grain_type(target, ref["columnId"], seen)
         else:
             source_id = population["sourceId"]
         source = self.context.objects.get(source_id)
@@ -133,7 +144,11 @@ class DimensionRules:
         grain = definition["grain"]
         columns = {c["grainColumnId"]: c for c in grain["columns"]}
         attributes = definition.get("populationAttributes", [])
-        all_columns = {**columns, **{a["columnId"]: a for a in attributes}}
+        all_columns = {
+            cid: c
+            for cid, c in {**columns, **{a["columnId"]: a for a in attributes}}.items()
+            if not c["populationRef"].get("memberCatalogId")
+        }
         if population["operation"] == "distinct_projection":
             parent = self.context.reference(
                 obj,
@@ -169,6 +184,7 @@ class DimensionRules:
                         c["populationRef"].get("sourceGrainColumnId")
                         or c["populationRef"].get("sourceOutputColumnId")
                         for c in grain["columns"]
+                        if not c["populationRef"].get("memberCatalogId")
                     ],
                     available,
                     "definition.grain",
@@ -178,6 +194,30 @@ class DimensionRules:
                 {"sourceId": population.get("sourceId"), "selectedColumnIds": []}
             ]
             for factor in factors:
+                target = self.context.objects.get(factor["sourceId"])
+                if (
+                    population["operation"] == "cartesian_product"
+                    and target
+                    and target["kind"] == "dimension"
+                ):
+                    self.context.reference(
+                        obj,
+                        target["objectId"],
+                        "dimension",
+                        "definition.population.factors",
+                    )
+                    self.context.require_columns(
+                        obj,
+                        factor["selectedColumnIds"],
+                        {
+                            c["columnId"]
+                            for c in dimension_columns(
+                                target, list(self.context.objects.values())
+                            )
+                        },
+                        "definition.population.factors",
+                    )
+                    continue
                 source = self.context.source(obj, factor["sourceId"])
                 if source:
                     selected = factor["selectedColumnIds"]
@@ -234,7 +274,7 @@ class DimensionRules:
                         ),
                         "definition.memberBindings",
                     )
-        filter_columns = set(all_columns)
+        filter_columns = set(columns) | {a["columnId"] for a in attributes}
         for binding in definition["memberBindings"]:
             filter_columns |= {
                 "da_" + digest([obj["objectId"], binding["memberCatalogId"], cid])[:28]
