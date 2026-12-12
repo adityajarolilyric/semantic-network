@@ -32,6 +32,7 @@ def test_string_is_not_a_measure_value():
 def test_referenced_type_is_derived_on_create_and_update(populated):
     payload = definition("measure_fqty")
     payload["objectId"] = "measure_derived"
+    payload["name"] = payload["displayName"] = "measure_derived"
     payload["definition"]["resultType"] = {"type": "integer", "nullable": False}
     response = populated.post(ROOT + "/measures", json=payload)
     assert response.status_code == 201, response.text
@@ -59,6 +60,7 @@ def test_invalid_source_decimal_parameters_are_rejected(physical_type):
 def test_api_clients_can_omit_referenced_result_type(populated):
     payload = definition("measure_fqty")
     payload["objectId"] = "default_float"
+    payload["name"] = payload["displayName"] = "default_float"
     del payload["definition"]["resultType"]
     response = populated.post(ROOT + "/measures", json=payload)
     assert response.status_code == 201, response.text
@@ -84,6 +86,7 @@ def test_source_null_handling_is_always_preserve_on_create_and_update(
 ):
     payload = definition("measure_fqty")
     payload["objectId"] = "null_handling"
+    payload["name"] = payload["displayName"] = "null_handling"
     if policy is None:
         payload["definition"].pop("sourceNullPolicy", None)
     else:

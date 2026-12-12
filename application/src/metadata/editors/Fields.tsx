@@ -9,6 +9,8 @@ export type EditorProps<T extends ObjectInput> = {
   onSaveForPreview?: (input: T) => Promise<void>
   onCancel: () => void
   busy: boolean
+  guided?: boolean
+  onDirty?: (dirty: boolean) => void
 }
 export const options = (items: { objectId: string; name: string }[]) =>
   items.map((x) => ({ value: x.objectId, label: x.name }))

@@ -109,8 +109,14 @@ test('manage from the source grid and capture PLT/PT metadata without visible in
   await nav(page, 'Dimensions')
   await page.getByRole('button', { name: 'Create dimension', exact: true }).click()
   await page.getByLabel('Name', { exact: true }).fill('PLT')
-  await page.getByRole('radio', { name: 'From Multiple Dimensions', exact: true }).check()
-  await page.getByLabel('Include UI_SourcingMatrix', { exact: true }).check()
+  await page.getByRole('radio', { name: 'From Multiple Tables', exact: true }).check()
+  await page.getByRole('button', { name: 'Edit Tables', exact: true }).click()
+  await page
+    .getByRole('group', { name: 'Tables', exact: true })
+    .getByLabel('UI_SourcingMatrix', { exact: true })
+    .check()
+  await page.getByRole('button', { name: 'Edit Tables', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit Keys from UI_SourcingMatrix', exact: true }).click()
   await page
     .getByRole('group', { name: 'Keys from UI_SourcingMatrix', exact: true })
     .getByLabel('product_id', { exact: true })
@@ -119,7 +125,13 @@ test('manage from the source grid and capture PLT/PT metadata without visible in
     .getByRole('group', { name: 'Keys from UI_SourcingMatrix', exact: true })
     .getByLabel('location_id', { exact: true })
     .check()
-  await page.getByLabel('Include UI_Time', { exact: true }).check()
+  await page.getByRole('button', { name: 'Edit Tables', exact: true }).click()
+  await page
+    .getByRole('group', { name: 'Tables', exact: true })
+    .getByLabel('UI_Time', { exact: true })
+    .check()
+  await page.getByRole('button', { name: 'Edit Tables', exact: true }).click()
+  await page.getByRole('button', { name: 'Edit Keys from UI_Time', exact: true }).click()
   await page
     .getByRole('group', { name: 'Keys from UI_Time', exact: true })
     .getByLabel('date', { exact: true })

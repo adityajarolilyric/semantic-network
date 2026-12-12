@@ -3,6 +3,25 @@ import { buildContextGraph, lineageIds } from '../src/metadata/contextGraph/mode
 import { layoutContextGraph } from '../src/metadata/contextGraph/layout'
 import { contextGraphFixture } from './fixtures/contextGraph'
 
+it('includes explicit attribute formula dependencies in the saved relationship graph', () => {
+  const data = contextGraphFixture()
+  const measure = data.measures.find((m) => m.objectId === 'error')!
+  if (measure.definition.measureType !== 'calculated')
+    throw new Error('Expected calculated fixture')
+  measure.definition.formula.expression = {
+    type: 'attributeRef',
+    memberCatalogId: 'product-members',
+    columnId: 'product-key',
+  }
+  expect(buildContextGraph(data, null).edges).toContainEqual(
+    expect.objectContaining({
+      source: 'dimension:product',
+      target: 'measure:error',
+      relation: 'formula',
+    }),
+  )
+})
+
 it('distinguishes a referenced measure’s output dimension from its transaction value source', () => {
   const graph = buildContextGraph(contextGraphFixture(), 'base')
   expect(graph.edges.filter((edge) => edge.target === 'measure:fqty')).toEqual(

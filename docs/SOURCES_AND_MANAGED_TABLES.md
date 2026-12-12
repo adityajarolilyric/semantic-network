@@ -136,3 +136,20 @@ Profile at most the **first 100 rows**, using a bounded LIMIT without a full cou
 The deterministic detector suggests unambiguous named attribute/value pairs (including multiple paired prefixes such as product_attribute/product_value). It collects observed selector values into output columns, retains unconsumed columns, and disambiguates output-name collisions. It does not guess unnamed or ambiguous partners. Multiple pairs preserve source records. For one pair, identifier-like retained keys are suggested for separate attribute rows only when sampled groups have unique selectors and consistent retained values; otherwise no record grouping is inferred. Numeric values are not aggregated during suggestion.
 
 The **Suggest pivot** button in Dimension and Transaction Pivot Data fills only the editable object-local draft. Users can change every suggested field and use existing **Discover** to load additional selector values. No result leaves the current draft intact; errors remain visible. Saved managed-view ownership and schema are verified, a read lease protects the captured view, and a final binding/version check rejects input changes during profiling. Bounded reads live in the warehouse query executor; the app-scoped service and pure engine detector own orchestration and inference respectively.
+
+
+## Manual semantic category
+
+`Source.definition.category` is optional: `dimension`, `transaction` or `supporting`. Missing values retain legacy/upload inference from the existing definitions; no migration is required. Once assigned, this value constrains direct source-backed semantic authoring to the selected role, with Supporting Tables also allowed as Dimension population inputs. Supporting Tables remain managed data inputs with a raw-data preview, and are not included in semantic materialisation on their own.
+
+Data Library exposes the selector and a versioned review dialog. The backend orchestrates the change:
+
+- `POST /models/{model}/revisions/{revision}/sources/{source}/category/plan` accepts `category` and optional `keyColumnIds`. This read-only call returns suggested keys, current source/revision versions, definitions to create/remove, and readable dependency blockers.
+- `PUT .../sources/{source}/category` requires source `If-Match` plus `expectedRevisionVersion`, category and keys. It rechecks dependencies, validates the complete candidate graph and commits the source category, unused-definition removals, default target definitions and binding cleanup in one metadata transaction. Direct Source PUT cannot bypass this workflow.
+- Retained definitions in the selected role keep their configuration. New Transactions reuse the upload defaults (numeric measures, Sum, non-editable); new Dimensions use the selected keys and exposed columns. Conversions do not infer Time calendars.
+- Source data is never renamed, rewritten or deleted. Referenced measures/Dimensions, Base and evidence/example references block conversion. Engine builds fence assignments; conflicting/stale plans must be reviewed again.
+- New object views are ensured through the existing engine lifecycle after metadata commits. A failed view build is reported as a warning with the committed category retained; retry saving the affected definition. Explicit categories take precedence over upload retries, including after a user removes a semantic definition.
+
+The service consumes shared metadata repositories and the existing default factory/view engine. It creates no database clients and never buffers source rows in Python.
+
+Supporting Table primary keys are stored in `Source.definition.keyColumns`. Category assignment requires 1–32 non-nullable key columns; existing Supporting Tables can define or update these in their detail panel using the standard versioned Source update API. These are semantic declarations, not ClickHouse uniqueness constraints. Multiple-table Dimension creation preselects declared keys without modifying the source or overwriting a saved Dimension draft.

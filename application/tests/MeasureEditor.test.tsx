@@ -137,15 +137,10 @@ function setup(
   )
   return { save, user: userEvent.setup() }
 }
-it.each([false, true])(
-  'shows the referenced output grain after editor serialization (standalone=%s)',
-  (standalone) => {
-    setup(false, 'pt', false, undefined, standalone)
-    const output = screen.getByRole('group', { name: 'Output grain' })
-    expect(output).toHaveTextContent(standalone ? 'Sales · Transaction grain' : 'pt')
-    expect(output).not.toHaveTextContent('Choose a transaction')
-  },
-)
+it.each([false, true])('keeps referenced output grain internal (standalone=%s)', (standalone) => {
+  setup(false, 'pt', false, undefined, standalone)
+  expect(screen.queryByRole('group', { name: 'Output grain' })).not.toBeInTheDocument()
+})
 it('places transaction/value below measure type, hides numeric types and moves disaggregation last', async () => {
   const { save, user } = setup()
   const type = screen.getByRole('group', { name: 'Measure type' }),
@@ -156,21 +151,17 @@ it('places transaction/value below measure type, hides numeric types and moves d
   expect(screen.queryByLabelText('Source null policy')).not.toBeInTheDocument()
   expect(screen.getByRole('radio', { name: 'Reference' })).toBeChecked()
   expect(screen.getByRole('radio', { name: 'Calculated' })).not.toBeChecked()
-  expect(screen.getByRole('group', { name: 'Output grain' })).toBeVisible()
-  expect(
-    column.compareDocumentPosition(screen.getByRole('group', { name: 'Output grain' })) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy()
-  expect(
-    screen
-      .getByLabelText('Editable measure')
-      .compareDocumentPosition(screen.getByLabelText('Missing transaction value')) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy()
+  expect(screen.queryByRole('group', { name: 'Output grain' })).not.toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'Missing transaction value' })).toBeVisible()
+  expect(screen.getByRole('radio', { name: 'Keep blank' })).toBeChecked()
+  await user.click(screen.getByRole('radio', { name: 'Use zero' }))
+  expect(screen.getByRole('radio', { name: 'Use zero' })).toBeChecked()
+  await user.click(screen.getByRole('checkbox', { name: 'Editable measure' }))
+  expect(screen.getByRole('checkbox', { name: 'Editable measure' })).toBeChecked()
   expect(screen.queryByLabelText('Unit')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Aliases (comma separated)')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Data type')).not.toBeInTheDocument()
-  expect(screen.getByLabelText('Output grain')).toBeVisible()
+  expect(screen.queryByLabelText('Output grain')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Numeric type')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Precision')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Scale')).not.toBeInTheDocument()
@@ -186,6 +177,8 @@ it('places transaction/value below measure type, hides numeric types and moves d
       business: { unit: 'EA', aliases: ['Existing alias'] },
       definition: expect.objectContaining({
         resultType: { type: 'number', nullable: true },
+        editable: true,
+        missingTransactionValue: 'zero',
       }),
     }),
   )

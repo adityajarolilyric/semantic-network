@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 from ..core.errors import MetadataError
+from ..domain.naming import automatic_name, occupied_names, normalized_name
 from ..domain.transaction_measures import rebind_transaction_measures
 from ..domain.typed_values import result_type as referenced_result_type
 from ..engine.transformations.dates.calendar import CalendarResolutionPlanner
@@ -75,6 +76,10 @@ class TransactionMeasureFactory:
             if referenced_result_type(column["physicalType"], True)
         }
         documents = []
+        occupied = occupied_names(objects, "measure")
+        existing_by_id = {
+            obj["objectId"]: obj for obj in objects if obj["kind"] == "measure"
+        }
         for selection in selections:
             column = eligible_columns.get(selection.valueColumnId)
             if column is None:
@@ -82,19 +87,29 @@ class TransactionMeasureFactory:
                     "invalid_measure_column",
                     "Select a supported value column from the transformed transaction output.",
                 )
+            measure_id = (
+                "measure_"
+                + digest(
+                    [
+                        "transaction-column",
+                        transaction["objectId"],
+                        selection.valueColumnId,
+                    ]
+                )[:32]
+            )
+            existing = existing_by_id.get(measure_id)
+            name = (
+                existing["name"]
+                if existing
+                else automatic_name(column["name"], occupied, prefix=source["name"])
+            )
+            occupied.add(normalized_name(name))
             measure = MeasureInput.model_validate(
                 {
-                    "objectId": "measure_"
-                    + digest(
-                        [
-                            "transaction-column",
-                            transaction["objectId"],
-                            selection.valueColumnId,
-                        ]
-                    )[:32],
+                    "objectId": measure_id,
                     "kind": "measure",
-                    "name": column["name"],
-                    "displayName": column["name"],
+                    "name": name,
+                    "displayName": existing["displayName"] if existing else name,
                     "business": {},
                     "definition": {
                         "measureType": "referenced",

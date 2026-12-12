@@ -1,5 +1,16 @@
 # Product requirements
 
+## Workspace experience
+
+- Use one shared navigation panel, theme and content shell across Overview, Data library, objects, Decision View and Relationship map. Combine navigation with the searchable Entities/Metrics explorer. **Reason:** avoid competing left panels and changes of visual language between screens.
+- Open a saved-object inspector first; expose complete inline editing through Edit definition. Show source, keys, semantic fields, saved-output preview and direct relationships. **Reason:** distinguish understanding a definition from changing it without hiding its configuration.
+- Keep creation concise: choose the input/population type, then configure it. Preserve standalone records, typed measures and existing upload defaults. Remove tutorial rails and repetitive guidance; retain field help and validation. **Reason:** reduce clutter without making business context mandatory.
+- Source fields from stored semantic schemas and relationships from explicit references. Hide internal helpers/grain objects and never infer plotting compatibility from lineage. **Reason:** presentation must accurately reflect the engine contract.
+- Keep the selected object open after Save, advance its version and preserve failed/unsaved edits across inspector tabs. Confirm navigation away from dirty drafts; require saving before previewing changed definitions. **Reason:** inspection must not discard work or misrepresent unsaved output as saved data.
+- Use Dimensions, Transactions and Supporting Tables as explicit entity categories. Data Library role assignment must review keys/impact, preserve source data, block dependency-breaking changes and commit atomically with source/revision version checks. Supporting Tables create no semantic definitions; automatic upload inference must not overwrite an explicit category. **Reason:** manual classification is a semantic operation, not a cosmetic folder move.
+- Put Nuke everything directly on Overview with the existing destructive confirmation and backend reset contract. **Reason:** make workspace administration discoverable without changing its safeguards.
+- Retain stable resource/tab identifiers, preview/SQL semantics, transformation order, Base selection, policies, incremental builds and edit eligibility. Keep authoritative definitions on the server. **Reason:** this UX change must preserve saved configuration and calculation behavior.
+
 ## Unified Dimension workflow
 
 - One Dimension concept covers single-key and compound grains. **Reason:** users should not author a second semantic object solely to attach Transactions and measures.
@@ -320,3 +331,5 @@ Decision View offers the union of exposed native/Base attributes, including Bran
 
 
 Saved-view rule: every Dimension and Transaction owns an independent transformed view, even when they share one uploaded table. Save validates and publishes the view with its definition; Raw Preview reads physical source data, and normal Preview reads only the saved view (50 rows plus total). Unsaved changes require explicit Save approval before Preview. This keeps previews and builds on the same committed transformation contract and prevents one object's transformation from changing another. Failed saves preserve the prior metadata/view; dependency changes mark affected views and materialisations stale. See [publication and compatibility details](OBJECT_VIEWS.md).
+
+Semantic naming must prevent ambiguous object/formula selection: unique names across Dimensions/Transactions/Supporting Tables and independently across Measures, scoped to a revision and compared without case or outer whitespace. Enforce during all backend writes and calculated formula validation. Auto-generated measures use a source-table prefix on collision and then numeric suffixes; retries preserve identities and existing names. Concurrent writers must obey the revision transaction fence. Physical table names remain unchanged.

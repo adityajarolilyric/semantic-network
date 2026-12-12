@@ -49,3 +49,22 @@ def test_existing_population_can_rebuild_without_migration_but_new_raw_inputs_ca
     changed["definition"]["population"]["factors"].append({"sourceId": "new_raw"})
     with pytest.raises(MetadataError):
         DimensionService.validate_population_inputs(changed, [old])
+
+
+def test_supporting_table_can_join_dimensions_as_a_population_input():
+    objects = [
+        {"objectId": "products", "kind": "dimension"},
+        {
+            "objectId": "links",
+            "kind": "source",
+            "definition": {"category": "supporting", "inScope": True},
+        },
+    ]
+    population = {
+        "operation": "cartesian_product",
+        "factors": [{"sourceId": "products"}, {"sourceId": "links"}],
+    }
+    DimensionService.validate_population_inputs(document(population), objects)
+    objects[1]["definition"]["inScope"] = False
+    with pytest.raises(MetadataError):
+        DimensionService.validate_population_inputs(document(population), objects)

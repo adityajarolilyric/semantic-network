@@ -2,6 +2,7 @@ import re
 from collections import defaultdict
 
 from ..core.errors import MetadataError
+from ..domain.naming import name_conflicts, name_conflict_message
 from ..engine.transformations.filters import FilterCompiler
 from ..engine.graph.grain_contexts import resolve_grain_contexts
 from ..engine.transformations.inputs import input_columns
@@ -40,6 +41,13 @@ class SemanticGraphValidator:
         self.errors: list[Diagnostic] = []
         self.edges: dict[str, set[str]] = defaultdict(set)
         self.base = base_level_id
+        for namespace, obj, previous in name_conflicts(objects):
+            self.error(
+                obj,
+                "duplicate_name",
+                name_conflict_message(namespace, obj, previous, objects),
+                "name",
+            )
         if publishing:
             if not base_level_id:
                 self.error(
@@ -122,6 +130,16 @@ class SemanticGraphValidator:
 
     def source(self, owner: dict, source_id: str) -> dict | None:
         source = self.reference(owner, source_id, "source", "definition.sourceId")
+        expected = "transaction" if owner["kind"] == "transaction" else "dimension"
+        allowed_categories = {None, expected}
+        if expected == "dimension":
+            allowed_categories.add("supporting")
+        if source and source["definition"].get("category") not in allowed_categories:
+            self.error(
+                owner,
+                "source_category",
+                f"{source['name']} is categorised as {source['definition']['category']}. Change its category in Data Library before using it as a {expected}.",
+            )
         if source and not source["definition"]["inScope"]:
             self.error(
                 owner, "source_out_of_scope", f"Source {source_id} is not in scope."

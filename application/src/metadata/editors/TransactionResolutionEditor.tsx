@@ -1,3 +1,8 @@
+import {
+  withoutJoinFields,
+  retainMappedAttributes,
+  resolutionJoinColumns,
+} from './mappingAttributes'
 import { useEffect, useState } from 'react'
 import { FieldHelp } from '../../components/FieldHelp'
 import { metadataApi } from '../api'
@@ -124,6 +129,7 @@ export function TransactionResolutionEditor({
     return () => controller.abort()
   }, [base, level.objectId])
   const update = (patch: Partial<GrainResolution>) => onChange({ ...value, ...patch })
+  const joinColumns = resolutionJoinColumns(value)
   const sourceOptions = columns.map((c) => ({ value: c.columnId, label: c.name }))
   const targetOptions = targets.map((t) => ({ value: targetKey(t.target), label: t.label }))
   const targetOption = (target: ResolutionTarget | null | undefined) =>
@@ -305,10 +311,21 @@ export function TransactionResolutionEditor({
       <Checks
         label="Additional columns to retain"
         selected={value.passthroughColumnIds}
-        items={sourceOptions.filter(
-          (c) => !values.has(c.value) && !value.partitionColumnIds.includes(c.value),
+        items={withoutJoinFields(
+          sourceOptions.filter(
+            (c) => !values.has(c.value) && !value.partitionColumnIds.includes(c.value),
+          ),
+          joinColumns,
         )}
-        onChange={(passthroughColumnIds) => update({ passthroughColumnIds })}
+        onChange={(passthroughColumnIds) =>
+          update({
+            passthroughColumnIds: retainMappedAttributes(
+              value.passthroughColumnIds,
+              passthroughColumnIds,
+              joinColumns,
+            ),
+          })
+        }
       />
       <div className="meta-grid meta-subsection">
         <div>

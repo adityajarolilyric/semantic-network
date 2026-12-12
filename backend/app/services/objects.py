@@ -156,6 +156,10 @@ class ObjectService(Service):
             self.check_version(document, expected)
             if self.kind == "source":
                 old, new = document["definition"], payload.definition.model_dump()
+                if old.get("category") != new.get("category"):
+                    raise Conflict(
+                        "Change table categories through the category assignment endpoint."
+                    )
                 if document["name"] != payload.name or any(
                     old[key] != new[key] for key in ("tableName", "columns")
                 ):

@@ -1,3 +1,6 @@
+import { DimensionFieldSelection } from './DimensionFieldSelection'
+import { useDraftTracker } from '../../workspace/useDraftTracker'
+import { ChoicePicker } from '../../workspace/ChoicePicker'
 import { saveBeforePreview } from './savedPreview'
 import { ViewSqlButton } from '../../components/ViewSqlButton'
 import { FilterEditor } from './FilterEditor'
@@ -6,10 +9,9 @@ import { ObjectPivotEditor } from './ObjectPivotEditor'
 import { PlanningResult, type DimensionTableStatus } from '../DimensionTablePanel'
 import { metadataApi } from '../api'
 import { RawDataPreview } from './RawDataPreview'
-import { FieldHelp } from '../../components/FieldHelp'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { DimensionMembers, SourceColumn } from '../types'
-import { Actions, Check, options, Select, Text, type EditorProps } from './Fields'
+import { Actions, Check, Select, Text, type EditorProps } from './Fields'
 
 export function DimensionMembersEditor({
   initial,
@@ -19,13 +21,17 @@ export function DimensionMembersEditor({
   editing,
   onCancel,
   busy,
+  guided = false,
+  onDirty,
   base,
   populationControl,
 }: EditorProps<DimensionMembers> & {
   base?: string
   populationControl?: (value: DimensionMembers) => ReactNode
 }) {
+  const Picker = guided ? ChoicePicker : Select
   const [value, set] = useState(initial)
+  useDraftTracker(value, initial, onDirty)
   const form = useRef<HTMLFormElement>(null)
   const d = value.definition
   const update = (patch: Partial<typeof d>) =>
@@ -84,6 +90,7 @@ export function DimensionMembersEditor({
   const exposed = new Set([...d.keyColumnIds, ...d.attributeColumnIds])
   return (
     <form
+      className="dimension-definition-form"
       ref={form}
       onSubmit={(e) => {
         e.preventDefault()
@@ -100,18 +107,43 @@ export function DimensionMembersEditor({
           value={value.name}
           onChange={(name) => set({ ...value, name, displayName: name })}
         />
+        {guided && (
+          <Text
+            label="Description"
+            value={value.description}
+            required={false}
+            onChange={(description) => set({ ...value, description })}
+          />
+        )}
       </div>
       {populationControl?.(value)}
       <div className="meta-grid">
-        <Select
-          label="Managed table"
+        <Picker
+          label={guided ? 'Source table' : 'Managed table'}
           value={d.sourceId}
-          items={options(data.sources.filter((s) => s.definition.inScope))}
+          items={data.sources
+            .filter(
+              (s) =>
+                s.definition.inScope &&
+                (!s.definition.category ||
+                  ['dimension', 'supporting'].includes(s.definition.category)),
+            )
+            .map((s) => ({
+              value: s.objectId,
+              label: s.name,
+              detail: `${s.definition.columns.length} fields · ${s.definition.columns
+                .slice(0, 3)
+                .map((c) => c.name)
+                .join(', ')}`,
+            }))}
           onChange={(sourceId) => {
             const s = data.sources.find((s) => s.objectId === sourceId)
             if (!s) return
             set({
               ...value,
+              ...(guided && !editing && !value.name.trim()
+                ? { name: s.name, displayName: s.name }
+                : {}),
               isTimeDim: false,
               definition: {
                 sourceId,
@@ -177,99 +209,11 @@ export function DimensionMembersEditor({
         ]}
       />
       {d.columns.length > 0 && (
-        <div className="dimension-columns-wrap">
-          <table className="dimension-columns">
-            <thead>
-              <tr>
-                <th>Source column</th>
-                <th aria-label="Display name">
-                  Display name
-                  <FieldHelp label="Display name" />
-                </th>
-                <th className="column-toggle" aria-label="Key">
-                  Key
-                  <FieldHelp label="Key" />
-                </th>
-                <th className="column-toggle" aria-label="Exposed">
-                  Exposed
-                  <FieldHelp label="Exposed" />
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {d.columns.map((column, index) => {
-                const isKey = d.keyColumnIds.includes(column.columnId)
-                const nullable =
-                  (inputColumns ?? source?.definition.columns ?? []).find(
-                    (c) => c.columnId === column.sourceColumnId,
-                  )?.nullable ?? false
-                return (
-                  <tr key={column.columnId}>
-                    <td>
-                      <span title={column.name}>{column.name}</span>
-                      {nullable && <small>Nullable</small>}
-                    </td>
-                    <td>
-                      <input
-                        aria-label={'Display name for ' + column.name}
-                        value={column.displayName}
-                        required
-                        maxLength={200}
-                        onChange={(e) =>
-                          update({
-                            columns: d.columns.map((c, i) =>
-                              i === index ? { ...c, displayName: e.target.value } : c,
-                            ),
-                          })
-                        }
-                      />
-                    </td>
-                    <td className="column-toggle">
-                      <input
-                        type="checkbox"
-                        aria-label={'Key ' + column.name}
-                        checked={isKey}
-                        disabled={nullable}
-                        title={nullable ? 'Nullable columns cannot be keys' : undefined}
-                        onChange={(e) => {
-                          const keyColumnIds = e.target.checked
-                            ? [...d.keyColumnIds, column.columnId]
-                            : d.keyColumnIds.filter((k) => k !== column.columnId)
-                          update({
-                            keyColumnIds,
-                            attributeColumnIds: [
-                              ...new Set([...d.attributeColumnIds, ...keyColumnIds]),
-                            ],
-                            labelColumnId: d.labelColumnId || column.columnId,
-                          })
-                        }}
-                      />
-                    </td>
-                    <td className="column-toggle">
-                      <input
-                        type="checkbox"
-                        aria-label={'Expose ' + column.name}
-                        checked={exposed.has(column.columnId)}
-                        disabled={isKey}
-                        title={isKey ? 'Key columns are always exposed' : undefined}
-                        onChange={(e) =>
-                          update({
-                            attributeColumnIds: e.target.checked
-                              ? [...new Set([...d.attributeColumnIds, column.columnId])]
-                              : d.attributeColumnIds.filter((k) => k !== column.columnId),
-                          })
-                        }
-                      />
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {d.columns.length > 0 && (
-        <p className="meta-hint">Select at least one key column. Key columns are always exposed.</p>
+        <DimensionFieldSelection
+          value={d}
+          sourceColumns={inputColumns ?? source?.definition.columns ?? []}
+          onChange={update}
+        />
       )}
       <Check
         label="Time dimension"

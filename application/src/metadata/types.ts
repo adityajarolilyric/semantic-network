@@ -55,7 +55,13 @@ export type EngineRun = {
 export type Source = Identity & {
   managed?: ManagedTable
   kind: 'source'
-  definition: { tableName: string; inScope: boolean; keyColumns: string[]; columns: SourceColumn[] }
+  definition: {
+    tableName: string
+    inScope: boolean
+    keyColumns: string[]
+    columns: SourceColumn[]
+    category?: 'dimension' | 'transaction' | 'supporting' | null
+  }
 }
 export type DimColumn = {
   columnId: string

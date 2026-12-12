@@ -19,7 +19,7 @@ const initial: DimensionMembers = {
     time: null,
   },
 }
-function setup(input: DimensionMembers = initial) {
+function setup(input: DimensionMembers = initial, guided = false) {
   const data = emptySnapshot()
   data.sources.push({
     objectId: 'source_1',
@@ -51,23 +51,39 @@ function setup(input: DimensionMembers = initial) {
       onSave={save}
       onCancel={cancel}
       busy={false}
+      guided={guided}
     />,
   )
   return { save, cancel, user: userEvent.setup() }
 }
-it('uses one column grid, exposes keys automatically, and saves user column labels', async () => {
+it('suggests a name from the chosen dataset in guided creation without replacing a custom name', async () => {
+  const { user } = setup(
+    { ...initial, name: '', displayName: '', definition: { ...initial.definition, sourceId: '' } },
+    true,
+  )
+  await user.click(screen.getByRole('button', { name: /Products.*2 fields/ }))
+  expect(screen.getByLabelText('Dimension name')).toHaveValue('Products')
+  await user.clear(screen.getByLabelText('Dimension name'))
+  await user.type(screen.getByLabelText('Dimension name'), 'Active products')
+  await user.click(screen.getByRole('button', { name: 'Change' }))
+  await user.click(screen.getByRole('button', { name: /Products.*2 fields/ }))
+  expect(screen.getByLabelText('Dimension name')).toHaveValue('Active products')
+})
+it('selects keys and attributes separately and saves custom field names', async () => {
   const { save, user } = setup()
   await user.selectOptions(screen.getByLabelText('Managed table'), 'source_1')
   expect(screen.queryByLabelText('Object ID')).not.toBeInTheDocument()
   expect(screen.queryByRole('textbox', { name: 'Display name' })).not.toBeInTheDocument()
+  await user.click(screen.getByText('Rename fields', { exact: true }))
+  await user.click(screen.getByRole('button', { name: 'Edit Identify each record by' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Include these attributes' }))
   expect(screen.getByLabelText('Display name for product_id')).toHaveValue('product_id')
-  expect(screen.getByLabelText('Key product_name')).toBeDisabled()
-  await user.click(screen.getByLabelText('Key product_id'))
-  expect(screen.getByLabelText('Expose product_id')).toBeChecked()
-  expect(screen.getByLabelText('Expose product_id')).toBeDisabled()
+  expect(screen.getByLabelText('Use key product_name')).toBeDisabled()
+  await user.click(screen.getByLabelText('Use key product_id'))
+  expect(screen.queryByLabelText('Include attribute product_id')).not.toBeInTheDocument()
   await user.clear(screen.getByLabelText('Display name for product_id'))
   await user.type(screen.getByLabelText('Display name for product_id'), 'Product ID')
-  expect(screen.getByLabelText('Expose product_name')).toBeChecked()
+  expect(screen.getByLabelText('Include attribute product_name')).toBeChecked()
   await user.click(screen.getByRole('button', { name: 'Save metadata' }))
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -88,9 +104,11 @@ it('allows cancelling before keys are selected and makes removed keys exposure e
   await user.selectOptions(screen.getByLabelText('Managed table'), 'source_1')
   expect(screen.getByRole('button', { name: 'Save metadata' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
-  await user.click(screen.getByLabelText('Key product_id'))
-  await user.click(screen.getByLabelText('Key product_id'))
-  expect(screen.getByLabelText('Expose product_id')).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'Edit Identify each record by' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Include these attributes' }))
+  await user.click(screen.getByLabelText('Use key product_id'))
+  await user.click(screen.getByLabelText('Use key product_id'))
+  expect(screen.getByLabelText('Include attribute product_id')).toBeEnabled()
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(cancel).toHaveBeenCalled()
 })
@@ -98,10 +116,12 @@ it('allows cancelling before keys are selected and makes removed keys exposure e
 it('defaults all columns to exposed and lets users deselect non-key attributes', async () => {
   const { save, user } = setup()
   await user.selectOptions(screen.getByLabelText('Managed table'), 'source_1')
-  expect(screen.getByLabelText('Expose product_id')).toBeChecked()
-  expect(screen.getByLabelText('Expose product_name')).toBeChecked()
-  await user.click(screen.getByLabelText('Key product_id'))
-  await user.click(screen.getByLabelText('Expose product_name'))
+  await user.click(screen.getByRole('button', { name: 'Edit Identify each record by' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Include these attributes' }))
+  expect(screen.getByLabelText('Include attribute product_id')).toBeChecked()
+  expect(screen.getByLabelText('Include attribute product_name')).toBeChecked()
+  await user.click(screen.getByLabelText('Use key product_id'))
+  await user.click(screen.getByLabelText('Include attribute product_name'))
   await user.click(screen.getByRole('button', { name: 'Save metadata' }))
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -135,7 +155,8 @@ it('keeps saved attribute deselections when reopening a dimension', async () => 
     },
   }
   const { save, user } = setup(saved)
-  expect(screen.getByLabelText('Expose product_name')).not.toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Edit Include these attributes' }))
+  expect(screen.getByLabelText('Include attribute product_name')).not.toBeChecked()
   await user.click(screen.getByRole('button', { name: 'Save metadata' }))
   expect(save).toHaveBeenCalledWith(
     expect.objectContaining({

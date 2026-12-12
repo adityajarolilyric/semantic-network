@@ -60,6 +60,7 @@ def test_base_native_measure_keeps_disaggregation_for_coarser_edits(populated, m
 def test_hidden_business_fields_default_without_inventing_units(populated):
     payload = definition("measure_sqty")
     payload["objectId"] = "hidden_business"
+    payload["name"] = payload["displayName"] = "hidden_business"
     payload["business"] = {}
     response = populated.post(ROOT + "/measures", json=payload)
     assert response.status_code == 201, response.text
@@ -72,9 +73,11 @@ def test_hidden_business_fields_default_without_inventing_units(populated):
     assert populated.post(ROOT + "/sources", json=source).status_code == 201
     transaction = definition("tx_sales")
     transaction["objectId"] = "tx_unknown_unit"
+    transaction["name"] = transaction["displayName"] = "tx_unknown_unit"
     transaction["definition"]["sourceId"] = source["objectId"]
     assert populated.post(ROOT + "/transactions", json=transaction).status_code == 201
     payload["objectId"] = "measure_unknown_unit"
+    payload["name"] = payload["displayName"] = "measure_unknown_unit"
     payload["definition"]["transactionId"] = transaction["objectId"]
     response = populated.post(ROOT + "/measures", json=payload)
     assert response.status_code == 201, response.text
@@ -84,6 +87,7 @@ def test_hidden_business_fields_default_without_inventing_units(populated):
 def test_new_referenced_measure_defaults_to_weighted_by_self(populated):
     payload = definition("measure_sqty")
     payload["objectId"] = "default_self"
+    payload["name"] = payload["displayName"] = "default_self"
     payload["definition"].pop("allocation", None)
     response = populated.post(ROOT + "/measures", json=payload)
     assert response.status_code == 201, response.text

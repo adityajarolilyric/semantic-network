@@ -105,16 +105,25 @@ test('edits a source Dimension population strategy while keeping connected Trans
   await card.getByRole('button', { name: 'Edit', exact: true }).click()
   const editor = page.getByRole('region', { name: 'Metadata editor' })
   await expect(editor.getByRole('radio', { name: 'From a Table' })).toBeChecked()
-  await editor.getByRole('radio', { name: 'From Multiple Dimensions' }).click()
-  await editor.getByLabel('Include StrategyParent', { exact: true }).check()
+  await editor.getByRole('radio', { name: 'From Multiple Tables' }).click()
+  await editor.getByRole('button', { name: 'Edit Tables', exact: true }).click()
+  await editor
+    .getByRole('group', { name: 'Tables', exact: true })
+    .getByLabel('StrategyParent', { exact: true })
+    .check()
+  await editor.getByRole('button', { name: 'Edit Tables', exact: true }).click()
+  await editor.getByRole('button', { name: 'Edit Keys from StrategyParent', exact: true }).click()
+  await editor
+    .getByRole('button', { name: 'Edit Population attributes from StrategyParent', exact: true })
+    .click()
   const keys = editor.getByRole('group', { name: 'Keys from StrategyParent' })
   const attributes = editor.getByRole('group', {
     name: 'Population attributes from StrategyParent',
   })
   await expect(keys).toBeVisible()
   await expect(attributes).toBeVisible()
-  await expect(keys.getByLabel('product', { exact: true })).not.toBeChecked()
-  await keys.getByLabel('product', { exact: true }).check()
+  await expect(keys.getByLabel('product', { exact: true })).toBeChecked()
+
   await expect(editor.getByText('Map existing fields to the new population')).toHaveCount(0)
   await editor.getByRole('radio', { name: 'From Existing Dimension' }).click()
   await editor

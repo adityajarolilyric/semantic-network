@@ -33,6 +33,7 @@ function preview(name: string, offset = 0, limit = 50): TablePreview {
 }
 
 beforeEach(() => {
+  history.replaceState(null, '', '/?tab=sources')
   tables = []
   connected = true
   maxBytes = 10_485_760
@@ -93,10 +94,18 @@ beforeEach(() => {
 })
 
 describe('source workspace', () => {
+  it('opens Overview by default and navigates to the data library', async () => {
+    history.replaceState(null, '', '/')
+    render(<App />)
+    expect(screen.getByRole('heading', { name: 'Overview' })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Data library' }))
+    expect(await screen.findByText('Your first source starts here')).toBeVisible()
+    expect(new URL(location.href).searchParams.get('tab')).toBe('sources')
+  })
   it('loads the empty warehouse and shows a useful starting state', async () => {
     render(<App />)
     expect(await screen.findByText('Your first source starts here')).toBeVisible()
-    expect(screen.getByText('ClickHouse connected')).toBeVisible()
+    expect(screen.getByText('Data connection active')).toBeVisible()
     expect(screen.getByText('Up to 5,000 rows · 10.0 MB per file')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Choose files' })).toBeEnabled()
   })
@@ -292,7 +301,7 @@ describe('source workspace', () => {
     connected = true
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('Your first source starts here')).toBeVisible()
-    expect(screen.getByText('ClickHouse connected')).toBeVisible()
+    expect(screen.getByText('Data connection active')).toBeVisible()
   })
 
   it('accepts dropping multiple files together', async () => {

@@ -200,15 +200,22 @@ it('shows semantic Dimension keys and attributes after changing population strat
     />,
   )
   const user = userEvent.setup()
-  expect(screen.getByRole('radio', { name: 'Source-backed Dimension' })).toBeChecked()
-  await user.click(screen.getByRole('radio', { name: 'From Multiple Dimensions' }))
-  await user.click(screen.getByLabelText('Include Products'))
+  expect(screen.getByRole('radio', { name: 'From a Table' })).toBeChecked()
+  await user.click(screen.getByRole('radio', { name: 'From Multiple Tables' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Tables' }))
+  await user.click(within(screen.getByRole('group', { name: 'Tables' })).getByLabelText('Products'))
+  await user.click(screen.getByRole('button', { name: 'Edit Tables' }))
   expect(screen.queryByText('Map existing fields to the new population')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Edit Keys from Products' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Population attributes from Products' }))
   const keys = screen.getByRole('group', { name: 'Keys from Products' })
   await within(keys).findByLabelText('product')
   const attributes = screen.getByRole('group', { name: 'Population attributes from Products' })
-  expect(within(keys).getByLabelText('product')).not.toBeChecked()
+  expect(within(keys).getByLabelText('product')).toBeChecked()
   await user.click(within(keys).getByLabelText('product'))
+  await user.click(within(attributes).getByLabelText('product'))
+  await user.click(within(keys).getByLabelText('product'))
+  expect(within(attributes).queryByLabelText('product')).not.toBeInTheDocument()
   await user.click(within(attributes).getByLabelText('label'))
   await user.click(screen.getByRole('button', { name: 'Save' }))
   expect(save).toHaveBeenCalledOnce()
@@ -256,6 +263,7 @@ it('shows creation-style parent selections when changing an edited Dimension str
   await user.click(screen.getByRole('radio', { name: 'From Existing Dimension' }))
   await user.selectOptions(screen.getByLabelText('Parent Dimension'), 'parent')
   expect(screen.queryByText('Map existing fields to the new population')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Edit Select keys from Parent keys' }))
   await user.click(
     within(screen.getByRole('group', { name: 'Select keys from Parent keys' })).getByLabelText(
       'product',
@@ -331,4 +339,159 @@ it('does not preview unsaved changes when saving is declined', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
   expect(saveForPreview).not.toHaveBeenCalled()
   expect(request.mock.calls.length).toBe(calls)
+})
+
+it('offers supporting tables with their source schema as population factors', async () => {
+  const snapshot = data()
+  snapshot.sources[0].definition.category = 'supporting'
+  snapshot.sources[0].definition.keyColumns = ['product']
+  const save = vi.fn()
+  render(
+    <DimensionEditor
+      initial={initial}
+      data={snapshot}
+      editing={false}
+      busy={false}
+      onSave={save}
+      onCancel={vi.fn()}
+    />,
+  )
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('radio', { name: 'From Multiple Tables' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Tables' }))
+  await user.click(within(screen.getByRole('group', { name: 'Tables' })).getByLabelText('Products'))
+  await user.click(screen.getByRole('button', { name: 'Edit Tables' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Keys from Products' }))
+  expect(
+    within(screen.getByRole('group', { name: 'Keys from Products' })).getByLabelText('product'),
+  ).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      definition: expect.objectContaining({
+        population: expect.objectContaining({
+          operation: 'cartesian_product',
+          factors: [
+            expect.objectContaining({ sourceId: 'source', selectedColumnIds: ['product'] }),
+          ],
+        }),
+      }),
+    }),
+  )
+})
+
+it('keeps each selected table in a tab and removes its fields when deselected', async () => {
+  const snapshot = data()
+  snapshot.sources[0].definition.category = 'supporting'
+  snapshot.sources[0].definition.keyColumns = ['product']
+  snapshot.sources.push({
+    ...snapshot.sources[0],
+    objectId: 'location_source',
+    name: 'Locations',
+    definition: {
+      category: 'supporting',
+      tableName: 'Locations',
+      inScope: true,
+      keyColumns: ['loc'],
+      columns: [{ columnId: 'loc', name: 'location_id', physicalType: 'String', nullable: false }],
+    },
+  })
+  const save = vi.fn()
+  render(
+    <DimensionEditor
+      initial={initial}
+      data={snapshot}
+      editing={false}
+      busy={false}
+      onSave={save}
+      onCancel={vi.fn()}
+    />,
+  )
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('radio', { name: 'From Multiple Tables' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Tables' }))
+  const tables = within(screen.getByRole('group', { name: 'Tables' }))
+  await user.click(tables.getByLabelText('Products'))
+  await user.click(tables.getByLabelText('Locations'))
+  expect(screen.getByRole('tab', { name: 'Locations 1 keys' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  )
+  await user.click(screen.getByRole('tab', { name: 'Products 1 keys' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Keys from Products' }))
+  expect(
+    within(screen.getByRole('group', { name: 'Keys from Products' })).getByLabelText('product'),
+  ).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Remove Locations from Tables' }))
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  const result = save.mock.calls[0][0] as Dimension
+  expect(result.definition.grain.columns.map((column) => column.name)).toEqual(['product'])
+  expect(
+    result.definition.population.operation === 'cartesian_product' &&
+      result.definition.population.factors.length,
+  ).toBe(1)
+})
+
+it('counts selected input keys even when they are join fields rather than final output keys', () => {
+  const snapshot = data()
+  snapshot.sources[0].definition.category = 'supporting'
+  snapshot.sources[0].definition.columns.push({
+    columnId: 'location',
+    name: 'location_id',
+    physicalType: 'String',
+    nullable: false,
+  })
+  const derived: Dimension = {
+    ...initial,
+    definition: {
+      population: {
+        operation: 'cartesian_product',
+        factors: [
+          {
+            factorId: 'intersection',
+            sourceId: 'source',
+            selectedColumnIds: ['product', 'location'],
+          },
+        ],
+      },
+      grain: {
+        keyIds: ['brand'],
+        columns: [
+          {
+            grainColumnId: 'pid',
+            name: 'product_id',
+            populationRef: { factorId: 'intersection', columnId: 'product' },
+          },
+          {
+            grainColumnId: 'lid',
+            name: 'location_id',
+            populationRef: { factorId: 'intersection', columnId: 'location' },
+          },
+          {
+            grainColumnId: 'brand',
+            name: 'brand',
+            populationRef: { memberCatalogId: 'catalog', memberColumnId: 'brand' },
+          },
+        ],
+      },
+      memberBindings: [],
+    },
+  }
+  render(
+    <DimensionEditor
+      initial={derived}
+      data={snapshot}
+      editing
+      busy={false}
+      onSave={vi.fn()}
+      onCancel={vi.fn()}
+    />,
+  )
+  expect(screen.getByRole('tab', { name: 'Products 2 keys' })).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Remove product from Keys from Products' }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Remove location_id from Keys from Products' }),
+  ).toBeVisible()
 })

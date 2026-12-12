@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { metadataApi } from '../src/metadata/api'
@@ -264,4 +264,77 @@ it('shows only native output choices and recognises a saved related-column alias
     undefined,
     expect.any(AbortSignal),
   )
+})
+
+it('excludes matching columns from retained attributes and updates choices when the join changes', async () => {
+  function Harness() {
+    const [value, setValue] = useState<GrainResolution>({
+      axes: [
+        {
+          grainColumnId: 'product',
+          allowAll: false,
+          rules: [
+            {
+              ruleId: 'r',
+              kind: 'column',
+              sourceColumnId: 'brand',
+              target: { columnId: 'brand' },
+              selectors: [],
+            },
+          ],
+        },
+      ],
+      values: [],
+      orderColumnIds: ['sequence'],
+      partitionColumnIds: [],
+      passthroughColumnIds: ['brand'],
+      overlapPolicy: 'last_applied_wins',
+    })
+    return (
+      <TransactionResolutionEditor
+        value={value}
+        onChange={setValue}
+        sourceId="source"
+        level={{
+          objectId: 'native',
+          kind: 'dimension',
+          name: 'Products',
+          displayName: 'Products',
+          description: '',
+          definition: {
+            population: { operation: 'source', sourceId: 'source' },
+            grain: {
+              keyIds: ['product'],
+              columns: [
+                {
+                  grainColumnId: 'product',
+                  name: 'product_id',
+                  populationRef: { columnId: 'product' },
+                },
+              ],
+            },
+            memberBindings: [],
+          },
+        }}
+        columns={['brand', 'zone', 'sequence'].map((columnId) => ({
+          columnId,
+          name: columnId,
+          physicalType: 'String',
+          nullable: false,
+        }))}
+      />
+    )
+  }
+  render(<Harness />)
+  const retained = screen.getByRole('group', { name: 'Additional columns to retain' })
+  expect(within(retained).queryByLabelText('brand')).not.toBeInTheDocument()
+  expect(within(retained).getByLabelText('zone')).toBeVisible()
+  await userEvent.selectOptions(screen.getByLabelText('Match source column'), 'zone')
+  expect(within(retained).queryByLabelText('zone')).not.toBeInTheDocument()
+  expect(within(retained).getByLabelText('brand')).toBeChecked()
+  expect(
+    screen
+      .getByRole('combobox', { name: 'Apply-order column' })
+      .querySelector('option[value="zone"]'),
+  ).not.toBeNull()
 })

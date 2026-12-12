@@ -77,6 +77,19 @@ class Service:
         report = SemanticGraphValidator().validate(
             objects, base_id, publishing=publishing
         )
+        duplicate_names = [
+            issue for issue in report.diagnostics if issue.code == "duplicate_name"
+        ]
+        if duplicate_names:
+            raise MetadataError(
+                "duplicate_name",
+                duplicate_names[0].message,
+                409,
+                details=[
+                    {"message": issue.message, "path": "name"}
+                    for issue in duplicate_names[1:]
+                ],
+            )
         if not report.valid:
             raise MetadataError(
                 "invalid_semantics",

@@ -1,15 +1,22 @@
 import { useState } from 'react'
 import { metadataApi } from '../metadata/api'
 
-export function WorkspaceReset() {
+export function WorkspaceReset({ compact = false }: { compact?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   return (
-    <section className="workspace-reset" aria-label="Reset workspace">
-      <div>
-        <strong>Start over</strong>
-        <p>Clear all source data and semantic definitions, including published revisions.</p>
-      </div>
+    <section
+      className={'workspace-reset' + (compact ? ' compact' : '')}
+      aria-label="Reset workspace"
+    >
+      {!compact && (
+        <div>
+          <strong>Reset workspace</strong>
+          <p>
+            Delete all data and definitions. An empty default model and draft revision will remain.
+          </p>
+        </div>
+      )}
       <button
         type="button"
         className="workspace-reset-button"
@@ -26,7 +33,7 @@ export function WorkspaceReset() {
           try {
             await metadataApi.request('/workspace/reset', 'POST', { confirmed: true })
             const url = new URL(location.href)
-            url.search = '?tab=sources'
+            url.search = '?tab=overview'
             url.hash = ''
             location.replace(url.toString())
           } catch (e) {

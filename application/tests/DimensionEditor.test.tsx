@@ -129,6 +129,7 @@ it('populates projection bindings interactively, supports bulk attributes and of
     />,
   )
   const user = userEvent.setup()
+  await user.click(screen.getByRole('button', { name: 'Edit Select keys from Parent keys' }))
   const keys = within(screen.getByRole('group', { name: 'Select keys from Parent keys' }))
   await user.click(keys.getByLabelText('product'))
   expect(screen.getByRole('tab', { name: 'Product' })).toHaveAttribute('aria-selected', 'true')
@@ -153,7 +154,7 @@ it('populates projection bindings interactively, supports bulk attributes and of
   attributes = within(screen.getByRole('group', { name: 'Attributes from Product' }))
   expect(attributes.getByLabelText('label')).not.toBeChecked()
   await user.click(attributes.getByRole('button', { name: 'Select all' }))
-  expect(attributes.getByLabelText('product')).toBeChecked()
+  expect(attributes.queryByLabelText('product')).not.toBeInTheDocument()
   expect(attributes.getByLabelText('label')).toBeChecked()
   expect(screen.queryByRole('heading', { name: 'Grain identity' })).not.toBeInTheDocument()
   expect(screen.queryByLabelText(/Grain name/)).not.toBeInTheDocument()
@@ -166,7 +167,7 @@ it('populates projection bindings interactively, supports bulk attributes and of
         memberBindings: [
           expect.objectContaining({
             memberCatalogId: 'Product',
-            selectedAttributeColumnIds: ['product', 'label'],
+            selectedAttributeColumnIds: ['label'],
           }),
         ],
       }),
@@ -224,12 +225,20 @@ it('offers every column of the selected dimension and saves a non-primary attrib
   const select = screen.getByLabelText('Product dimension column 1')
   expect(select).toHaveValue('product')
   expect(
+    within(screen.getByRole('group', { name: 'Attributes from Product' })).queryByLabelText(
+      'product',
+    ),
+  ).not.toBeInTheDocument()
+  expect(
     within(select)
       .getAllByRole('option')
       .map((o) => o.textContent),
   ).toEqual(['Select…', 'product', 'label'])
   const user = userEvent.setup()
   await user.selectOptions(select, 'label')
+  const attributes = within(screen.getByRole('group', { name: 'Attributes from Product' }))
+  expect(attributes.queryByLabelText('label')).not.toBeInTheDocument()
+  expect(attributes.getByLabelText('product')).toBeVisible()
   await user.selectOptions(screen.getByLabelText('Product Dimension column 1'), 'parent_product')
   expect(screen.queryByLabelText('Location dimension column 1')).not.toBeInTheDocument()
   await user.selectOptions(screen.getByLabelText('Add dimension'), 'Location')
@@ -323,6 +332,9 @@ it('loads selectable parent attributes from schema without requiring a built tab
       onSave={vi.fn()}
       onCancel={() => {}}
     />,
+  )
+  await userEvent.click(
+    screen.getByRole('button', { name: 'Edit Make Parent attribute as a grain key' }),
   )
   const attributes = within(
     screen.getByRole('group', { name: 'Make Parent attribute as a grain key' }),

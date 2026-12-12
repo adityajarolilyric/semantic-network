@@ -2,6 +2,11 @@ import { FieldHelp } from './FieldHelp'
 import { ArrowUpRight, Database, LoaderCircle, RefreshCw, Search, Table2 } from 'lucide-react'
 import { useState } from 'react'
 import type { WarehouseTable } from '../types'
+import {
+  categoryLabels,
+  type TableCategory,
+  type CatalogCategory,
+} from '../workspace/tableCategories'
 
 export type TableManagement = {
   onImported?: () => void
@@ -9,6 +14,8 @@ export type TableManagement = {
   managed: Set<string>
   disabled: boolean
   onChange: (table: string, managed: boolean) => void
+  categories?: Record<string, CatalogCategory>
+  onCategoryChange?: (table: string, category: TableCategory) => void
 }
 
 type Props = {
@@ -107,6 +114,7 @@ export function TableCatalog({
                   Managed
                   <FieldHelp label="Managed" />
                 </th>
+                <th>Category</th>
                 <th>
                   <span className="sr-only">Preview</span>
                 </th>
@@ -115,6 +123,49 @@ export function TableCatalog({
             <tbody>
               {filtered.map((table) => (
                 <tr key={table.name} className={selected === table.name ? 'is-selected' : ''}>
+                  <td>
+                    <select
+                      className="table-category-select"
+                      aria-label={'Category for ' + table.name}
+                      title={
+                        !management?.managed.has(table.name)
+                          ? 'Manage this table before assigning a category'
+                          : undefined
+                      }
+                      value={management?.categories?.[table.name] ?? ''}
+                      disabled={
+                        !management?.onCategoryChange ||
+                        management.disabled ||
+                        management.pending?.[table.name] !== undefined ||
+                        !management.managed.has(table.name)
+                      }
+                      onChange={(e) =>
+                        management?.onCategoryChange?.(table.name, e.target.value as TableCategory)
+                      }
+                    >
+                      <option value="" disabled>
+                        Unassigned
+                      </option>
+                      <option value="multiple" disabled>
+                        Multiple roles
+                      </option>
+                      {management?.categories?.[table.name]?.startsWith('auto_') && (
+                        <option value={management.categories[table.name]} disabled>
+                          {
+                            categoryLabels[
+                              management.categories[table.name].slice(5) as TableCategory
+                            ]
+                          }{' '}
+                          (auto)
+                        </option>
+                      )}
+                      {(Object.keys(categoryLabels) as TableCategory[]).map((category) => (
+                        <option key={category} value={category}>
+                          {categoryLabels[category]}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
                   <td>
                     <button
                       type="button"

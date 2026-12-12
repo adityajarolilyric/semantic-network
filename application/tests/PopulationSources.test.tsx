@@ -93,13 +93,13 @@ it('loads selected Dimension outputs and offers no physical schema fallback', as
   )
 })
 
-it('shows a schema error without substituting raw attribute/value columns', async () => {
+it('shows schema errors while retaining only declared semantic keys', async () => {
   vi.spyOn(metadataApi, 'request').mockRejectedValue(new Error('Save Location first'))
   const { result } = renderHook(() =>
     usePopulationSources(data, population, 'new_dimension', '/metadata'),
   )
   await waitFor(() => expect(result.current.error).toContain('Save Location first'))
-  expect(result.current.items[0].definition.columns).toEqual([])
+  expect(result.current.items[0].definition.columns).toEqual([column('col_1', 'location_id')])
 })
 
 it('never offers raw Source tables, including old factor references', () => {

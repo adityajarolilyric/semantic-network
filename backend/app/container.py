@@ -24,6 +24,7 @@ from .services.revisions import RevisionService
 from .services.semantic_network import SemanticNetworkService
 from .services.source_registration import SourceRegistrationService
 from .services.sources import SourceService
+from .services.source_categories import SourceCategoryService
 from .services.transaction_grains import TransactionGrainService
 from .services.transaction_measures import TransactionMeasureFactory
 from .services.transaction_resolution import TransactionResolutionService
@@ -86,6 +87,7 @@ class ServiceContainer:
             *args, self.workspace, self.managed_tables, self.transactions
         )
         self.warehouse_sources.upload_metadata = self.upload_metadata
+        self.source_categories = SourceCategoryService(*args, self.upload_metadata)
         self.revisions.managed_tables = self.managed_tables
         self.dimension_builds = DimensionBuildService(
             self.store, self.settings, self.managed_tables
@@ -137,6 +139,7 @@ class ServiceContainer:
         self.dimensions.object_views = self.object_views
         self.transactions.object_views = self.object_views
         self.upload_metadata.object_views = self.object_views
+        self.source_categories.object_views = self.object_views
         self.engine_worker.handlers["objectView"] = self.object_views
         self.dimension_builds.storage.object_views = self.object_views
         self.transaction_grains = TransactionGrainService(

@@ -69,6 +69,7 @@ def test_typed_creation_policy_validation_and_attribute_catalog(populated):
     )
     measure = definition("measure_error")
     measure["objectId"] = "status"
+    measure["name"] = measure["displayName"] = "status"
     measure["definition"]["formula"] = {
         "displayText": '"Healthy"',
         "expression": literal("Healthy"),
@@ -79,6 +80,7 @@ def test_typed_creation_policy_validation_and_attribute_catalog(populated):
     assert response.json()["definition"].get("allocation") is None
     invalid = deepcopy(measure)
     invalid["objectId"] = "bad_status"
+    invalid["name"] = invalid["displayName"] = "Bad Status"
     invalid["definition"]["calculationType"] = "CalculateFirst"
     invalid["definition"]["aggregation"] = {"nonTime": "sum", "time": "sum"}
     before = populated.get(ROOT).json()
@@ -106,6 +108,7 @@ def test_direct_attribute_binding_is_required(populated):
 def test_typed_aggregate_first_can_be_recalculated_for_a_finer_formula(populated):
     flag = definition("measure_error")
     flag["objectId"] = "CoarseFlag"
+    flag["name"] = flag["displayName"] = "CoarseFlag"
     flag["definition"]["nativeDimensionId"] = "pl_pt"
     flag["definition"]["formula"] = {
         "displayText": "SQTY > 0",
@@ -120,6 +123,7 @@ def test_typed_aggregate_first_can_be_recalculated_for_a_finer_formula(populated
     assert response.status_code == 201, response.text
     finer = definition("measure_error")
     finer["objectId"] = "FinerLabel"
+    finer["name"] = finer["displayName"] = "FinerLabel"
     finer["definition"]["formula"] = {
         "displayText": "IF",
         "expression": call(

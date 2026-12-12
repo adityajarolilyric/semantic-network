@@ -268,9 +268,7 @@ export function buildContextGraph(data: Snapshot, baseDimensionId: string | null
     else if (population.operation === 'cartesian_product')
       for (const factor of population.factors)
         addEdge(
-          data.dimensions.some((d) => d.objectId === factor.sourceId)
-            ? nodeId('dimension', factor.sourceId)
-            : nodeId('table', factor.sourceId),
+          dimensionOwners.get(factor.sourceId) ?? nodeId('table', factor.sourceId),
           target,
           'population',
           'A factor in the configured Cartesian population.',
@@ -328,6 +326,15 @@ export function buildContextGraph(data: Snapshot, baseDimensionId: string | null
         target,
         'formula',
         'This calculated measure depends on the input measure; this line does not prove plotting compatibility.',
+      )
+    else if (expression.type === 'attributeRef')
+      addEdge(
+        expression.transactionId
+          ? nodeId('transaction', expression.transactionId)
+          : dimensionOwners.get(expression.dimensionId ?? expression.memberCatalogId ?? ''),
+        target,
+        'formula',
+        'This formula explicitly references a field from this object; this link does not infer cross-grain compatibility.',
       )
     else if (expression.type === 'binary') {
       formulaInputs(expression.left, target)

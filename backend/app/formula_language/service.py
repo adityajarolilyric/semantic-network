@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import asdict
 
 from ..core.errors import MetadataError
+from ..domain.naming import name_conflicts, name_conflict_message
 from ..domain.formula_types import attribute_physical_type, infer
 from ..validation.graph import SemanticGraphValidator
 from ..engine.graph.temporal_context import TemporalContextResolver
@@ -87,6 +88,20 @@ class FormulaLanguage:
                 },
             }
             context = SemanticGraphValidator([*objects, owner])
+            name_candidates = [
+                obj for obj in objects if obj["objectId"] != owner["objectId"]
+            ] + [owner]
+            for namespace, duplicate, previous in name_conflicts(name_candidates):
+                if duplicate["objectId"] == owner["objectId"]:
+                    context.error(
+                        owner,
+                        "duplicate_name",
+                        name_conflict_message(
+                            namespace, duplicate, previous, name_candidates
+                        ),
+                        "name",
+                    )
+
             context.base = base_level
 
             context.edges = defaultdict(set)

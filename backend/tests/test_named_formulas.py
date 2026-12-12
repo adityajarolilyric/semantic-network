@@ -148,11 +148,11 @@ def test_invalid_assignment_rejected_on_validate_and_save(populated):
 
 
 def test_assignment_overrides_separate_name(populated):
-    body = named_payload("FQTY = 1")
+    body = named_payload("New FQTY = 1")
     body["name"] = body["displayName"] = "Different name"
     response = populated.post(ROOT + "/measures", json=body)
     assert response.status_code == 201, response.text
-    assert response.json()["name"] == "FQTY"
+    assert response.json()["name"] == "New FQTY"
 
 
 def test_special_names_are_quoted_as_clickhouse_identifiers():
@@ -174,3 +174,25 @@ def test_escaped_bracket_references_resolve_named_measure(populated):
         "type": "measureRef",
         "measureId": "named_error",
     }
+
+
+def test_named_formula_validation_reports_duplicate_names_before_save(populated):
+    response = populated.post(
+        ROOT + "/measures/formula/validate",
+        json={
+            "objectId": "new_forecast",
+            "requireAssignment": True,
+            "displayText": "fqty = 1",
+            "nativeDimensionId": "pl_plt",
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert not result["valid"]
+    assert any(
+        issue["code"] == "duplicate_name" and "FQTY" in issue["message"]
+        for issue in result["diagnostics"]
+    )
+    saved = populated.post(ROOT + "/measures", json=named_payload("fqty = 1"))
+    assert saved.status_code == 409
+    assert saved.json()["error"]["code"] == "duplicate_name"

@@ -184,8 +184,8 @@ def test_checkbox_registration_generates_internal_identity_without_keys(
     assert client.post(ROOT + "/dimensions", json=level).status_code == 201
     transaction = {
         "objectId": "tx_uploaded",
-        "name": "Uploaded",
-        "displayName": "Uploaded",
+        "name": "Uploaded records",
+        "displayName": "Uploaded records",
         "definition": {
             "sourceId": source["objectId"],
             "dimensionId": "pl_uploaded",

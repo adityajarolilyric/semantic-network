@@ -1,8 +1,25 @@
+import { WorkspaceOverview } from '../workspace/WorkspaceOverview'
+import { ObjectCollection } from '../workspace/ObjectCollection'
+import { ModelExplorer, objectTab } from '../workspace/ModelExplorer'
+import { ObjectDetails } from '../workspace/ObjectDetails'
+import { UnsavedChangesDialog } from '../workspace/UnsavedChangesDialog'
+import { CategoryDialog } from '../workspace/CategoryDialog'
+import { sourceCategory, type TableCategory } from '../workspace/tableCategories'
+import { SupportingTableDetails } from '../workspace/SupportingTableDetails'
 import { materialisationCatalog } from './grainCatalog'
 import { dimensionCatalog, dimensionGrain } from './dimensionCatalog'
 import { QuickCalculatedMeasure } from './QuickCalculatedMeasure'
 import { DecisionViewNetwork } from './DecisionViewNetwork'
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import type { TableManagement } from '../components/TableCatalog'
 import { ApiError } from '../lib/api'
 import { metadataApi } from './api'
@@ -20,6 +37,7 @@ import {
   type Report,
   type Revision,
   type Transaction,
+  type Source,
 } from './types'
 import { Check, Select } from './editors/Fields'
 import { ManagedTableEditor } from './editors/ManagedTableEditor'
@@ -30,28 +48,33 @@ import { MeasureEditor, defaultAggregation } from './editors/MeasureEditor'
 const ContextGraphPanel = lazy(() => import('./contextGraph/ContextGraphPanel'))
 
 export type Tab =
+  | 'overview'
   | 'sources'
   | 'managed'
   | 'dimensions'
   | 'levels'
   | 'transactions'
+  | 'supporting'
   | 'measures'
   | 'decision-view'
   | 'context-graph'
 export const tabs: { id: Tab; label: string }[] = [
-  { id: 'sources', label: 'Sources' },
+  { id: 'overview', label: 'Overview' },
+  { id: 'sources', label: 'Data library' },
   { id: 'managed', label: 'Managed Tables' },
   { id: 'dimensions', label: 'Dimensions' },
   { id: 'transactions', label: 'Transactions' },
-  { id: 'measures', label: 'Measures' },
+  { id: 'supporting', label: 'Supporting Tables' },
+  { id: 'measures', label: 'Metrics & calculations' },
   { id: 'decision-view', label: 'Decision View' },
-  { id: 'context-graph', label: 'Context Graph' },
+  { id: 'context-graph', label: 'Relationship map' },
 ]
 const tabKind: Partial<Record<Tab, Kind>> = {
   managed: 'source',
   dimensions: 'dimensionMembers',
   levels: 'dimension',
   transactions: 'transaction',
+  supporting: 'source',
   measures: 'measure',
 }
 function newObject(kind: Exclude<Kind, 'source'>): ObjectInput {
@@ -116,10 +139,14 @@ export function MetadataWorkspace({
   tab,
   onTab,
   children,
+  navigationGuard,
+  explorerHost,
 }: {
   tab: Tab
   onTab: (tab: Tab) => void
   children: (management: TableManagement) => ReactNode
+  explorerHost?: HTMLElement | null
+  navigationGuard?: RefObject<((tab: Tab) => void) | null>
 }) {
   const meta = useMetadata()
   const [busy, setBusy] = useState(false)
@@ -139,15 +166,82 @@ export function MetadataWorkspace({
       )
   }, [meta.loading, meta.data, meta.error])
   const [error, setError] = useState('')
+  const [errorReference, setErrorReference] = useState('')
   const [notice, setNotice] = useState('')
   const [report, setReport] = useState<Report | null>(null)
-  const [editor, setEditor] = useState<{ input: ObjectInput; version?: number } | null>(null)
+  const [editor, setEditor] = useState<{
+    input: ObjectInput
+    version?: number
+    forceDirty?: boolean
+  } | null>(null)
+  const isWorkbench = ['dimensions', 'levels', 'transactions', 'measures', 'supporting'].includes(
+    tab,
+  )
+  const [categoryEdit, setCategoryEdit] = useState<{
+    source: Source
+    category: TableCategory
+  } | null>(null)
+  const [draftDirty, setDraftDirty] = useState(false)
+  const trackDirty = useCallback(
+    (dirty: boolean) => setDraftDirty(dirty || !!editor?.forceDirty),
+    [editor?.forceDirty],
+  )
+  const [pendingNavigation, setPendingNavigation] = useState<{ run: () => void } | null>(null)
+  const pendingTreeAction = useRef<{ tab: Tab; run: () => void } | null>(null)
+  function requestNavigation(action: () => void) {
+    if (draftDirty) setPendingNavigation({ run: action })
+    else action()
+  }
+  function navigateWithin(target: Tab, action: () => void) {
+    requestNavigation(() => {
+      setDraftDirty(false)
+      setDeleteTarget(null)
+      if (target === tab || (target === 'dimensions' && tab === 'levels')) action()
+      else {
+        pendingTreeAction.current = { tab: target, run: action }
+        onTab(target)
+      }
+    })
+  }
+  function createIn(target: Tab) {
+    if (target === 'supporting') {
+      navigateWithin('sources', () => setEditor(null))
+      return
+    }
+    navigateWithin(target, () => {
+      setEditor(null)
+      setError('')
+      setNotice('')
+      if (target === 'dimensions' || target === 'levels')
+        setEditor({ input: newObject('dimensionMembers') })
+      else if (target === 'measures') setEditor({ input: newObject('measure') })
+      else setEditor({ input: newObject('transaction') })
+    })
+  }
   const editorRef = useRef<HTMLElement>(null)
   useEffect(() => {
     if (editor) editorRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }, [editor?.input.objectId])
   const [deleteTarget, setDeleteTarget] = useState<ObjectDocument | null>(null)
   const [showExcluded, setShowExcluded] = useState(false)
+  const guided = true
+  function beginEdit(o: ObjectDocument) {
+    setError('')
+    setDraftDirty(false)
+    const owner = o.kind === 'dimensionMembers' ? dimensionGrain(meta.data, o.objectId) : undefined
+    const customPopulation =
+      owner &&
+      (owner.definition.population.operation !== 'source' ||
+        owner.definition.population.sourceId !== owner.memberCatalog?.sourceId)
+    setEditor({
+      input: customPopulation
+        ? structuredClone(inputOf(owner))
+        : o.kind === 'source'
+          ? o
+          : inputOf(o),
+      version: o.version,
+    })
+  }
   const model = meta.model
   const revision = meta.revision
   const editable = revision?.approvalStatus === 'draft' && !meta.loading && !meta.error
@@ -167,15 +261,41 @@ export function MetadataWorkspace({
     setReport(null)
     setError('')
     setNotice('')
+    setCategoryEdit(null)
+    setDraftDirty(false)
+    setPendingNavigation(null)
+    if (pendingTreeAction.current?.tab === tab) {
+      const action = pendingTreeAction.current.run
+      pendingTreeAction.current = null
+      action()
+    }
   }, [tab, model?.modelId, revision?.revisionId])
+  useEffect(() => {
+    if (!draftDirty) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [draftDirty])
+  useEffect(() => {
+    if (!navigationGuard || !draftDirty) return
+    navigationGuard.current = (target) => requestNavigation(() => onTab(target))
+    return () => {
+      navigationGuard.current = null
+    }
+  }, [draftDirty, navigationGuard, onTab])
   function fail(error: unknown) {
     const message = error instanceof Error ? error.message : 'The operation failed.'
-    const readable = Object.values(meta.data)
-      .flat()
-      .reduce((text, o) => text.replaceAll(o.objectId, o.name), message)
+    const readable =
+      error instanceof ApiError && error.code === 'duplicate_name'
+        ? message
+        : Object.values(meta.data)
+            .flat()
+            .reduce((text, o) => text.replaceAll(o.objectId, o.name), message)
     setError(readable)
-    if (error instanceof ApiError && error.requestId)
-      setError(readable + '\nRequest ID: ' + error.requestId)
+    setErrorReference(error instanceof ApiError ? (error.requestId ?? '') : '')
   }
   async function run(task: () => Promise<unknown>, success: string) {
     setBusy(true)
@@ -214,7 +334,8 @@ export function MetadataWorkspace({
         )
     }, 'Changes saved.')
     if (!ok || !saved) throw new Error('Save failed. Correct the error before Preview.')
-    if (close) setEditor(null)
+    setDraftDirty(false)
+    if (close && !isWorkbench) setEditor(null)
     else {
       // Source-member creation returns its owning Dimension document. Keep the
       // current authoring facade while advancing its authoritative version.
@@ -262,12 +383,29 @@ export function MetadataWorkspace({
   const all = Object.values(meta.data).flat() as ObjectDocument[]
   const kind = tabKind[tab]
   const objects =
-    tab === 'dimensions' || tab === 'levels'
-      ? dimensionCatalog(meta.data)
-      : all.filter(
-          (o) => o.kind === kind && (o.kind !== 'source' || showExcluded || o.definition.inScope),
+    tab === 'supporting'
+      ? meta.data.sources.filter(
+          (s) => s.definition.inScope && sourceCategory(s, meta.data) === 'supporting',
         )
+      : tab === 'dimensions' || tab === 'levels'
+        ? dimensionCatalog(meta.data)
+        : all.filter(
+            (o) => o.kind === kind && (o.kind !== 'source' || showExcluded || o.definition.inScope),
+          )
   const management: TableManagement = {
+    categories: Object.fromEntries(
+      meta.data.sources.map((s) => {
+        const category = sourceCategory(s, meta.data)
+        return [
+          s.definition.tableName,
+          s.definition.category ?? (category === 'multiple' ? 'multiple' : `auto_${category}`),
+        ]
+      }),
+    ),
+    onCategoryChange: (table, category) => {
+      const source = meta.data.sources.find((s) => s.definition.tableName === table)
+      if (source) setCategoryEdit({ source, category })
+    },
     onImported: meta.refresh,
     pending: pendingManaged,
     managed: new Set(
@@ -310,13 +448,55 @@ export function MetadataWorkspace({
   }
   const common = {
     data: effectiveSnapshot(meta.data),
+    guided,
+    onDirty: trackDirty,
     editing: !!editor?.version,
-    onCancel: () => setEditor(null),
+    onCancel: () =>
+      requestNavigation(() => {
+        setEditor(null)
+        setDraftDirty(false)
+      }),
     busy,
     onSaveForPreview: (input: ObjectInput) => persistEditor(input, false),
   }
   return (
-    <>
+    <ModelExplorer
+      portalTarget={explorerHost}
+      data={meta.data}
+      activeTab={tab}
+      selectedId={editor?.input.objectId}
+      baseId={revision?.baseDimensionId}
+      disabled={locked}
+      editable={!!editable}
+      onCreate={createIn}
+      onSelect={(object) => {
+        const ownerId =
+          object.kind === 'dimensionMembers'
+            ? dimensionGrain(meta.data, object.objectId)?.objectId
+            : undefined
+        if (
+          editor?.input.objectId === object.objectId ||
+          (ownerId && editor?.input.objectId === ownerId)
+        )
+          return
+        navigateWithin(objectTab(object), () => beginEdit(object))
+      }}
+    >
+      {categoryEdit && model && revision && (
+        <CategoryDialog
+          key={categoryEdit.source.objectId + categoryEdit.category}
+          source={categoryEdit.source}
+          category={categoryEdit.category}
+          base={metadataApi.scope(model.modelId, revision.revisionId)}
+          onClose={() => setCategoryEdit(null)}
+          onChanged={meta.refresh}
+          onSaved={(warnings) => {
+            setCategoryEdit(null)
+            setNotice(warnings.length ? warnings.join('\n') : 'Category saved.')
+            meta.refresh()
+          }}
+        />
+      )}
       {tab === 'sources' &&
         editable &&
         (revision.metadataContractVersion === 1 ||
@@ -360,39 +540,44 @@ export function MetadataWorkspace({
           </button>
         </div>
       )}
-      {revision && (tab === 'sources' || tab === 'dimensions' || tab === 'levels') && (
-        <section className="meta-revision">
-          <div>
-            <span className={'meta-badge ' + revision.approvalStatus}>
-              {revision.approvalStatus}
-            </span>
-            <span> {all.length} objects</span>
-          </div>
-          {tab === 'sources' && (
-            <div className="meta-toolbar">
-              <button
-                className="secondary-button"
-                disabled={locked}
-                onClick={async () => {
-                  setBusy(true)
-                  setError('')
-                  try {
-                    setReport(await metadataApi.validate(model!.modelId, revision.revisionId))
-                  } catch (e) {
-                    fail(e)
-                  } finally {
-                    setBusy(false)
-                  }
-                }}
-              >
-                Validate metadata
-              </button>
+      {revision && tab === 'sources' && (
+        <details className="metadata-validation-tools">
+          <summary>
+            Data validation<span>{all.length} saved definitions</span>
+          </summary>
+          <section className="meta-revision">
+            <div>
+              <span className={'meta-badge ' + revision.approvalStatus}>
+                {revision.approvalStatus}
+              </span>
+              <span> {all.length} objects</span>
             </div>
-          )}
-          {revision.approvalStatus === 'published' && (
-            <p className="meta-hint">This saved revision is read-only.</p>
-          )}
-        </section>
+            {tab === 'sources' && (
+              <div className="meta-toolbar">
+                <button
+                  className="secondary-button"
+                  disabled={locked}
+                  onClick={async () => {
+                    setBusy(true)
+                    setError('')
+                    try {
+                      setReport(await metadataApi.validate(model!.modelId, revision.revisionId))
+                    } catch (e) {
+                      fail(e)
+                    } finally {
+                      setBusy(false)
+                    }
+                  }}
+                >
+                  Validate metadata
+                </button>
+              </div>
+            )}
+            {revision.approvalStatus === 'published' && (
+              <p className="meta-hint">This saved revision is read-only.</p>
+            )}
+          </section>
+        </details>
       )}
       {meta.loading && (
         <p className="meta-hint" role="status">
@@ -402,6 +587,12 @@ export function MetadataWorkspace({
       {error && (
         <div className="meta-error" role="alert">
           {error}
+          {errorReference && (
+            <details className="error-technical-details">
+              <summary>Technical details</summary>
+              <code>Request ID: {errorReference}</code>
+            </details>
+          )}
           {error.includes('version') && (
             <p>Reload metadata and reopen the object before applying your changes.</p>
           )}
@@ -447,7 +638,14 @@ export function MetadataWorkspace({
           onSave={createQuickMeasure}
         />
       )}
-      {tab === 'sources' ? (
+      {tab === 'overview' ? (
+        <WorkspaceOverview
+          data={meta.data}
+          loading={meta.loading}
+          onNavigate={onTab}
+          onOpen={(object) => navigateWithin(objectTab(object), () => beginEdit(object))}
+        />
+      ) : tab === 'sources' ? (
         children(management)
       ) : tab === 'decision-view' ? (
         model && revision ? (
@@ -487,7 +685,18 @@ export function MetadataWorkspace({
         ) : null
       ) : (
         <>
-          {!editor && (
+          {pendingNavigation && (
+            <UnsavedChangesDialog
+              onStay={() => setPendingNavigation(null)}
+              onDiscard={() => {
+                const action = pendingNavigation.run
+                setPendingNavigation(null)
+                setDraftDirty(false)
+                action()
+              }}
+            />
+          )}
+          {(!editor || isWorkbench) && (
             <>
               <div
                 className={
@@ -497,62 +706,70 @@ export function MetadataWorkspace({
                 }
               >
                 {editable && (tab === 'dimensions' || tab === 'levels') && (
-                  <div className="dimension-base">
-                    <Select
-                      disabled={locked || !!editor}
-                      label="Base Dimension"
-                      value={revision.baseDimensionId ?? ''}
-                      items={[
-                        { value: '__none', label: 'No base selected' },
-                        ...dimensionCatalog(meta.data).map((l) => ({
-                          value: dimensionGrain(meta.data, l.objectId)?.objectId ?? l.objectId,
-                          label: l.name,
-                        })),
-                      ]}
-                      required={false}
-                      onChange={async (value) => {
-                        await run(async () => {
-                          let selected = value && value !== '__none' ? value : null
-                          if (
-                            selected &&
-                            meta.data.dimensionMembers.some((d) => d.objectId === selected)
-                          ) {
-                            const grain = await metadataApi.request<Dimension>(
-                              metadataApi.scope(model!.modelId, revision.revisionId) +
-                                '/dimension-members/' +
-                                selected +
-                                '/grain',
-                              'POST',
+                  <details className="planning-defaults">
+                    <summary>
+                      Planning defaults <span>Base Dimension</span>
+                    </summary>
+                    <div className="dimension-base">
+                      <Select
+                        disabled={locked || !!editor}
+                        label="Base Dimension"
+                        value={revision.baseDimensionId ?? ''}
+                        items={[
+                          { value: '__none', label: 'No base selected' },
+                          ...dimensionCatalog(meta.data).map((l) => ({
+                            value: dimensionGrain(meta.data, l.objectId)?.objectId ?? l.objectId,
+                            label: l.name,
+                          })),
+                        ]}
+                        required={false}
+                        onChange={async (value) => {
+                          await run(async () => {
+                            let selected = value && value !== '__none' ? value : null
+                            if (
+                              selected &&
+                              meta.data.dimensionMembers.some((d) => d.objectId === selected)
+                            ) {
+                              const grain = await metadataApi.request<Dimension>(
+                                metadataApi.scope(model!.modelId, revision.revisionId) +
+                                  '/dimension-members/' +
+                                  selected +
+                                  '/grain',
+                                'POST',
+                              )
+                              selected = grain.objectId
+                            }
+                            const current = await metadataApi.request<Revision>(
+                              metadataApi.scope(model!.modelId, revision.revisionId),
                             )
-                            selected = grain.objectId
-                          }
-                          const current = await metadataApi.request<Revision>(
-                            metadataApi.scope(model!.modelId, revision.revisionId),
-                          )
-                          return metadataApi.request(
-                            metadataApi.scope(model!.modelId, revision.revisionId),
-                            'PUT',
-                            {
-                              baseDimensionId: selected,
-                              changeReason: revision.changeReason,
-                            },
-                            current.version,
-                          )
-                        }, 'Base Dimension saved.')
-                      }}
-                    />
-                  </div>
+                            return metadataApi.request(
+                              metadataApi.scope(model!.modelId, revision.revisionId),
+                              'PUT',
+                              {
+                                baseDimensionId: selected,
+                                changeReason: revision.changeReason,
+                              },
+                              current.version,
+                            )
+                          }, 'Base Dimension saved.')
+                        }}
+                      />
+                    </div>
+                  </details>
                 )}
                 <div className="meta-toolbar">
                   <button
                     className="secondary-button"
                     disabled={locked}
-                    onClick={() => {
-                      setEditor(null)
-                      setReport(null)
-                      setError('')
-                      meta.refresh()
-                    }}
+                    onClick={() =>
+                      requestNavigation(() => {
+                        setEditor(null)
+                        setDraftDirty(false)
+                        setReport(null)
+                        setError('')
+                        meta.refresh()
+                      })
+                    }
                   >
                     Reload metadata
                   </button>
@@ -564,14 +781,21 @@ export function MetadataWorkspace({
                     kind && (
                       <button
                         className="primary-button"
-                        disabled={!editable || locked || !!editor}
+                        disabled={!editable || locked}
                         onClick={() => {
-                          setError('')
-                          setNotice('')
-                          setEditor({ input: newObject(kind as Exclude<Kind, 'source'>) })
+                          if (isWorkbench) createIn(tab)
+                          else setEditor({ input: newObject(kind as Exclude<Kind, 'source'>) })
                         }}
                       >
-                        Create {tab === 'dimensions' || tab === 'levels' ? 'dimension' : kind}
+                        {tab === 'dimensions' || tab === 'levels'
+                          ? 'Create Dimension'
+                          : tab === 'measures'
+                            ? 'Add metric'
+                            : tab === 'transactions'
+                              ? 'Create Transaction'
+                              : tab === 'supporting'
+                                ? 'Open Data Library'
+                                : 'Create definition'}
                       </button>
                     )
                   )}
@@ -584,83 +808,56 @@ export function MetadataWorkspace({
                   onChange={setShowExcluded}
                 />
               )}
-              {!meta.loading && objects.length === 0 && !editor && (
-                <div className="meta-card">
-                  <h3>No {tabs.find((t) => t.id === tab)?.label.toLowerCase()} yet</h3>
-                  <p className="meta-hint">
-                    {tab === 'managed'
-                      ? 'Mark a source table as Managed to use it here.'
-                      : 'Create a definition after its required source tables and dependencies are saved.'}
-                  </p>
-                </div>
-              )}
-              <div className="meta-object-list">
-                {objects.map((o) => (
-                  <article className="meta-object-card" key={o.objectId}>
-                    <div>
-                      <h3>
-                        {o.kind === 'dimensionMembers'
-                          ? o.name
-                          : 'displayName' in o
-                            ? o.displayName
-                            : o.name}
-                      </h3>
-
-                      <p>{o.description || objectSummary(o)}</p>
-                      {(o.kind === 'dimension' || o.kind === 'dimensionMembers') &&
-                        revision?.baseDimensionId ===
-                          dimensionGrain(meta.data, o.objectId)?.objectId && (
-                          <span className="meta-badge">Base Dimension</span>
-                        )}
-                      {o.kind === 'source' && !o.definition.inScope && (
-                        <span className="meta-badge">Outside scope</span>
-                      )}
-                    </div>
-                    <div className="meta-toolbar">
+              {!editor &&
+                (isWorkbench ? (
+                  <section className="explorer-welcome">
+                    <span className="explorer-welcome-icon">
+                      {tab === 'measures' ? '∑' : tab === 'transactions' ? '≡' : '◇'}
+                    </span>
+                    <h2>No object selected</h2>
+                    <p>Select an object from navigation to view its definition.</p>
+                    <div className="explorer-welcome-actions">
                       <button
-                        className="secondary-button"
-                        disabled={locked || !!editor}
-                        onClick={() => {
-                          setError('')
-                          // Source editors need the saved managed definition as well as raw metadata.
-                          // inputOf is for API serialization and deliberately removes that data.
-                          const owner =
-                            o.kind === 'dimensionMembers'
-                              ? dimensionGrain(meta.data, o.objectId)
-                              : undefined
-                          const customPopulation =
-                            owner &&
-                            (owner.definition.population.operation !== 'source' ||
-                              owner.definition.population.sourceId !==
-                                owner.memberCatalog?.sourceId)
-                          setEditor({
-                            input: customPopulation
-                              ? structuredClone(inputOf(owner))
-                              : o.kind === 'source'
-                                ? o
-                                : inputOf(o),
-                            version: o.version,
-                          })
-                        }}
+                        className="primary-button"
+                        disabled={!editable || locked}
+                        onClick={() => createIn(tab)}
                       >
-                        {editable ? 'Edit' : 'View'}
+                        {tab === 'supporting'
+                          ? 'Open Data Library'
+                          : tab === 'transactions'
+                            ? 'Create Transaction'
+                            : tab === 'measures'
+                              ? 'Create metric'
+                              : 'Create Dimension'}
                       </button>
-                      {editable && (
-                        <button
-                          className="meta-danger"
-                          disabled={locked || !!editor}
-                          onClick={() => {
-                            setError('')
-                            setDeleteTarget(o)
-                          }}
-                        >
-                          Delete
-                        </button>
-                      )}
+                      <span>Your saved objects stay organised on the left.</span>
                     </div>
-                  </article>
+                    <div className="explorer-workflow">
+                      <span>
+                        01 <strong>Choose your data</strong>
+                      </span>
+                      <span>
+                        02 <strong>Explain the detail</strong>
+                      </span>
+                      <span>
+                        03 <strong>Review and save</strong>
+                      </span>
+                    </div>
+                  </section>
+                ) : (
+                  <ObjectCollection
+                    objects={objects}
+                    data={meta.data}
+                    baseDimensionId={revision?.baseDimensionId}
+                    editable={!!editable}
+                    disabled={!!locked || !!editor}
+                    onEdit={beginEdit}
+                    onDelete={(object) => {
+                      setError('')
+                      setDeleteTarget(object)
+                    }}
+                  />
                 ))}
-              </div>
             </>
           )}
           {deleteTarget && (
@@ -693,7 +890,11 @@ export function MetadataWorkspace({
                         ),
                       'Definition deleted.',
                     )
-                    if (ok) setDeleteTarget(null)
+                    if (ok) {
+                      setDeleteTarget(null)
+                      setEditor(null)
+                      setDraftDirty(false)
+                    }
                   }}
                 >
                   Confirm deletion
@@ -701,168 +902,224 @@ export function MetadataWorkspace({
               </div>
             </section>
           )}
-          {editor && (
-            <section className="meta-card meta-editor" ref={editorRef} aria-label="Metadata editor">
-              <h2>
-                {editable ? (editor.version ? 'Edit' : 'Create') : 'View'}{' '}
-                {editor.input.kind === 'source'
-                  ? 'managed table'
-                  : editor.input.kind === 'dimension'
-                    ? 'dimension'
-                    : editor.input.kind === 'dimensionMembers'
-                      ? 'dimension'
-                      : editor.input.kind}
-              </h2>
-              <fieldset
-                disabled={
-                  busy ||
-                  meta.loading ||
-                  (!editable && editor.input.kind !== 'source' && editor.input.kind !== 'dimension')
+          {editor &&
+            (tab === 'supporting' && editor.input.kind === 'source' ? (
+              <SupportingTableDetails
+                key={editor.input.objectId + ':' + editor.version}
+                source={editor.input}
+                version={editor.version}
+                base={metadataApi.scope(model!.modelId, revision!.revisionId)}
+                readOnly={!editable || locked}
+                onDirty={trackDirty}
+                onSaved={(source) => {
+                  setDraftDirty(false)
+                  setEditor({ input: source, version: source.version })
+                  meta.refresh()
+                }}
+              />
+            ) : (
+              <ObjectDetails
+                key={editor.input.objectId}
+                enabled={isWorkbench && tab !== 'supporting'}
+                object={
+                  all.find(
+                    (o) => o.objectId === editor.input.objectId && o.kind === editor.input.kind,
+                  ) ?? editor.input
                 }
+                startConfiguring={!!editor.forceDirty}
+                version={editor.version}
+                data={meta.data}
+                base={metadataApi.scope(model!.modelId, revision!.revisionId)}
+                baseId={revision?.baseDimensionId}
+                dirty={draftDirty}
+                editable={!!editable}
+                busy={locked}
+                onSelect={(object) => navigateWithin(objectTab(object), () => beginEdit(object))}
+                onDelete={() => {
+                  const object = all.find((o) => o.objectId === editor.input.objectId)
+                  if (object) setDeleteTarget(object)
+                }}
               >
-                {editor.input.kind === 'source' && (
-                  <ManagedTableEditor
-                    key={editor.input.objectId}
-                    source={editor.input}
-                    base={metadataApi.scope(model!.modelId, revision!.revisionId)}
-                    busy={busy}
-                    readOnly={!editable}
-                    onSaved={meta.refresh}
-                    onClose={() => setEditor(null)}
-                  />
-                )}
-                {editor.input.kind === 'dimensionMembers' && (
-                  <DimensionMembersEditor
-                    key={editor.input.objectId}
-                    base={metadataApi.scope(model!.modelId, revision!.revisionId)}
-                    {...common}
-                    initial={editor.input as DimensionMembers}
-                    populationControl={(current) => (
-                      <fieldset className="measure-type-control">
-                        <legend>Population method</legend>
-                        <div className="measure-type-switch">
-                          {(['source', 'cartesian_product', 'distinct_projection'] as const).map(
-                            (operation) => (
-                              <label className="measure-type-option" key={operation}>
-                                <input
-                                  type="radio"
-                                  name="dimension-population"
-                                  checked={operation === 'source'}
-                                  onChange={() => {
-                                    if (operation === 'source') return
-                                    const owner = dimensionGrain(meta.data, current.objectId)
-                                    const input = owner
-                                      ? structuredClone(inputOf(owner))
-                                      : (newObject('dimension') as Dimension)
-                                    input.objectId = owner?.objectId ?? current.objectId
+                <section
+                  className="meta-card meta-editor"
+                  ref={editorRef}
+                  aria-label="Metadata editor"
+                >
+                  {isWorkbench && editor.version && (
+                    <div className="inline-editor-status">
+                      <span>{draftDirty ? 'Unsaved changes' : 'Saved definition'}</span>
+                      {editable && (
+                        <button
+                          type="button"
+                          className="text-button meta-danger"
+                          disabled={locked}
+                          onClick={() => {
+                            const object = all.find((o) => o.objectId === editor.input.objectId)
+                            if (object) setDeleteTarget(object)
+                          }}
+                        >
+                          Delete definition
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="editor-workspace">
+                    <div className="editor-form">
+                      <fieldset
+                        disabled={
+                          busy ||
+                          meta.loading ||
+                          (!editable &&
+                            editor.input.kind !== 'source' &&
+                            editor.input.kind !== 'dimension')
+                        }
+                      >
+                        {editor.input.kind === 'source' && (
+                          <ManagedTableEditor
+                            key={editor.input.objectId}
+                            source={editor.input}
+                            base={metadataApi.scope(model!.modelId, revision!.revisionId)}
+                            busy={busy}
+                            readOnly={!editable}
+                            onSaved={meta.refresh}
+                            onClose={() => setEditor(null)}
+                          />
+                        )}
+                        {editor.input.kind === 'dimensionMembers' && (
+                          <DimensionMembersEditor
+                            key={editor.input.objectId}
+                            base={metadataApi.scope(model!.modelId, revision!.revisionId)}
+                            {...common}
+                            initial={editor.input as DimensionMembers}
+                            populationControl={(current) => (
+                              <fieldset className="measure-type-control">
+                                <legend>Population method</legend>
+                                <div className="measure-type-switch">
+                                  {(
+                                    ['source', 'cartesian_product', 'distinct_projection'] as const
+                                  ).map((operation) => (
+                                    <label className="measure-type-option" key={operation}>
+                                      <input
+                                        type="radio"
+                                        name="dimension-population"
+                                        checked={operation === 'source'}
+                                        onChange={() => {
+                                          if (operation === 'source') return
+                                          const owner = dimensionGrain(meta.data, current.objectId)
+                                          const input = owner
+                                            ? structuredClone(inputOf(owner))
+                                            : (newObject('dimension') as Dimension)
+                                          input.objectId = owner?.objectId ?? current.objectId
+                                          input.name = current.name
+                                          input.displayName = current.name
+                                          input.description = current.description
+                                          input.definition.population =
+                                            operation === 'cartesian_product'
+                                              ? { operation, factors: [] }
+                                              : { operation, sourceDimensionId: '' }
+                                          if (owner) {
+                                            input.memberCatalog = current.definition
+                                            input.isTimeDim = current.isTimeDim
+                                          }
+                                          input.definition.grain = { keyIds: [], columns: [] }
+                                          input.definition.populationAttributes = []
+                                          input.definition.memberBindings = []
+                                          input.definition.filters = null
+                                          setDraftDirty(true)
+                                          setEditor({
+                                            input,
+                                            version: editor.version,
+                                            forceDirty: true,
+                                          })
+                                        }}
+                                      />
+                                      <span>
+                                        {operation === 'source'
+                                          ? 'From a Table'
+                                          : operation === 'cartesian_product'
+                                            ? 'From Multiple Tables'
+                                            : 'From Existing Dimension'}
+                                      </span>
+                                    </label>
+                                  ))}
+                                </div>
+                              </fieldset>
+                            )}
+                            onSave={save}
+                          />
+                        )}
+                        {editor.input.kind === 'dimension' && (
+                          <DimensionEditor
+                            key={editor.input.objectId}
+                            {...common}
+                            initial={editor.input as Dimension}
+                            onSourcePopulation={
+                              !editor.version
+                                ? (current) => {
+                                    const input = newObject('dimensionMembers') as DimensionMembers
+                                    input.objectId = current.objectId
                                     input.name = current.name
                                     input.displayName = current.name
                                     input.description = current.description
-                                    input.definition.population =
-                                      operation === 'cartesian_product'
-                                        ? { operation, factors: [] }
-                                        : { operation, sourceDimensionId: '' }
-                                    if (owner) {
-                                      input.memberCatalog = current.definition
-                                      input.isTimeDim = current.isTimeDim
-                                    }
-                                    input.definition.grain = { keyIds: [], columns: [] }
-                                    input.definition.populationAttributes = []
-                                    input.definition.memberBindings = []
-                                    input.definition.filters = null
-                                    setEditor({ input, version: editor.version })
-                                  }}
-                                />
-                                <span>
-                                  {operation === 'source'
-                                    ? 'From a Table'
-                                    : operation === 'cartesian_product'
-                                      ? 'From Multiple Dimensions'
-                                      : 'From Existing Dimension'}
-                                </span>
-                              </label>
-                            ),
-                          )}
-                        </div>
+                                    setEditor({ input, forceDirty: true })
+                                  }
+                                : undefined
+                            }
+                            savedVersion={editor.version}
+                            readOnly={!editable}
+                            onPersisted={(input, version, close) => {
+                              setDraftDirty(false)
+                              setEditor(close && !isWorkbench ? null : { input, version })
+                              meta.refresh()
+                            }}
+                            base={metadataApi.scope(model!.modelId, revision!.revisionId)}
+                            onSave={save}
+                          />
+                        )}
+                        {editor.input.kind === 'transaction' && (
+                          <TransactionEditor
+                            key={editor.input.objectId}
+                            base={metadataApi.scope(model!.modelId, revision!.revisionId)}
+                            {...common}
+                            initial={editor.input as Transaction}
+                            onCreated={(transaction, close) => {
+                              setDraftDirty(false)
+                              setEditor((current) =>
+                                current?.input.objectId === transaction.objectId
+                                  ? close && !isWorkbench
+                                    ? null
+                                    : { input: inputOf(transaction), version: transaction.version }
+                                  : current,
+                              )
+                              meta.refresh()
+                              if (close) setNotice('Transaction created.')
+                            }}
+                            onSave={save}
+                          />
+                        )}
+                        {editor.input.kind === 'measure' && (
+                          <MeasureEditor
+                            key={editor.input.objectId}
+                            base={metadataApi.scope(model!.modelId, revision!.revisionId)}
+                            baseLevelId={revision!.baseDimensionId}
+                            {...common}
+                            initial={editor.input as Measure}
+                            onSave={save}
+                          />
+                        )}
                       </fieldset>
-                    )}
-                    onSave={save}
-                  />
-                )}
-                {editor.input.kind === 'dimension' && (
-                  <DimensionEditor
-                    key={editor.input.objectId}
-                    {...common}
-                    initial={editor.input as Dimension}
-                    savedVersion={editor.version}
-                    readOnly={!editable}
-                    onPersisted={(input, version, close) => {
-                      setEditor(close ? null : { input, version })
-                      meta.refresh()
-                    }}
-                    base={metadataApi.scope(model!.modelId, revision!.revisionId)}
-                    onSave={save}
-                  />
-                )}
-                {editor.input.kind === 'transaction' && (
-                  <TransactionEditor
-                    key={editor.input.objectId}
-                    base={metadataApi.scope(model!.modelId, revision!.revisionId)}
-                    {...common}
-                    initial={editor.input as Transaction}
-                    onCreated={(transaction, close) => {
-                      setEditor((current) =>
-                        current?.input.objectId === transaction.objectId
-                          ? close
-                            ? null
-                            : { input: inputOf(transaction), version: transaction.version }
-                          : current,
-                      )
-                      meta.refresh()
-                      if (close) setNotice('Transaction created.')
-                    }}
-                    onSave={save}
-                  />
-                )}
-                {editor.input.kind === 'measure' && (
-                  <MeasureEditor
-                    key={editor.input.objectId}
-                    base={metadataApi.scope(model!.modelId, revision!.revisionId)}
-                    baseLevelId={revision!.baseDimensionId}
-                    {...common}
-                    initial={editor.input as Measure}
-                    onSave={save}
-                  />
-                )}
-              </fieldset>
-              {!editable && (
-                <button className="secondary-button" onClick={() => setEditor(null)}>
-                  Close view
-                </button>
-              )}
-            </section>
-          )}
+                      {!editable && (
+                        <button className="secondary-button" onClick={() => setEditor(null)}>
+                          Close view
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              </ObjectDetails>
+            ))}
         </>
       )}
-    </>
+    </ModelExplorer>
   )
-}
-function objectSummary(o: ObjectInput) {
-  if (o.kind === 'source')
-    return `${o.definition.tableName} · ${o.definition.columns.length} columns · ${o.definition.keyColumns.length} key columns`
-  if (o.kind === 'dimensionMembers')
-    return `${o.isTimeDim ? 'Time dimension' : 'Dimension'} · ${o.definition.columns.length} columns`
-  if (o.kind === 'dimension')
-    return `${o.definition.population.operation} · ${o.definition.grain.keyIds.length} grain keys`
-  if (o.kind === 'transaction') {
-    if (o.definition.mappingMode === 'resolve_multi_grain' && o.definition.resolution) {
-      const keys = o.definition.resolution.axes.length
-      const values = o.definition.resolution.values.length
-      return `Multi-grain resolution · ${keys} native key${keys === 1 ? '' : 's'} · ${values} value column${values === 1 ? '' : 's'}`
-    }
-    return o.definition.dimensionId
-      ? `${o.definition.keyMappings.length} mapped keys`
-      : `${o.definition.grainColumnIds?.length ?? 0} grain keys · standalone`
-  }
-  return o.definition.measureType === 'calculated' ? 'Calculated measure' : 'Referenced measure'
 }

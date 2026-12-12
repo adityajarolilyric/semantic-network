@@ -1,3 +1,5 @@
+import { useDraftTracker } from '../../workspace/useDraftTracker'
+import { ChoicePicker } from '../../workspace/ChoicePicker'
 import { TemporalSettings } from './TemporalSettings'
 import { ConversionSettings } from './ConversionSettings'
 import { useGrainCatalog } from '../useGrainCatalog'
@@ -36,6 +38,8 @@ export function MeasureEditor({
   onSave,
   onCancel,
   busy,
+  guided = false,
+  onDirty,
   base,
   baseLevelId,
   quick = false,
@@ -45,6 +49,7 @@ export function MeasureEditor({
   const [showCompatibility, setShowCompatibility] = useState(false)
   const showSettings = !quick || advanced
   const dimensionMembers = useGrainCatalog(data, base)
+  const Picker = guided ? ChoicePicker : Select
   const [value, set] = useState(initial)
   const [text, setText] = useState(
     editing && initial.definition.measureType === 'calculated'
@@ -62,6 +67,7 @@ export function MeasureEditor({
       : '',
   )
   const [error, setError] = useState('')
+  useDraftTracker({ value, text }, suppliedInitial, onDirty)
   const [validatingSave, setValidatingSave] = useState(false)
   const d = value.definition
   const [attributes, setAttributes] = useState<FormulaAttribute[]>([])
@@ -323,6 +329,7 @@ export function MeasureEditor({
   const nonTimeOptions = aggregationOptions(resultKind)
   const timeOptions = aggregationOptions(resultKind, true)
   const aggregation = aggregationForType(savedAggregation, resultKind)
+  const missingValueGroupId = useId()
   const typeGroupId = useId()
   const calculationTypeGroupId = useId()
   const changeMeasureType = (type: 'referenced' | 'calculated') => {
@@ -346,6 +353,7 @@ export function MeasureEditor({
         : {
             ...common,
             measureType: 'calculated',
+            nativeGrainId: baseLevelId ?? dimensionMembers.levels[0]?.objectId ?? '',
             calculationType: 'AggregateFirst',
             formula: { displayText: '', expression: { type: 'literal', value: 0 } },
           }
@@ -419,17 +427,7 @@ export function MeasureEditor({
           }}
         />
       </div>
-    ) : (
-      <div className="measure-output-level" role="group" aria-label="Output grain">
-        <span className="field-label-with-help">
-          Output grain <FieldHelp label="Output grain" />
-        </span>
-        <strong>
-          {dimensionMembers.levels.find((level) => level.objectId === d.nativeGrainId)?.name ??
-            'Choose a transaction'}
-        </strong>
-      </div>
-    )
+    ) : null
   const calculationSettings =
     d.measureType === 'calculated' ? (
       <div className="meta-grid">
@@ -578,10 +576,16 @@ export function MeasureEditor({
             </p>
           )}
           <div className="meta-grid">
-            <Select
+            <Picker
               label="Transaction"
               value={d.transactionId}
-              items={options(data.transactions)}
+              items={data.transactions.map((t) => ({
+                value: t.objectId,
+                label: t.name,
+                detail:
+                  data.dimensions.find((level) => level.objectId === t.definition.dimensionId)
+                    ?.name ?? 'Uses its own row identifiers',
+              }))}
               onChange={(transactionId) => {
                 const transaction = data.transactions.find((t) => t.objectId === transactionId)!
                 update({
@@ -592,36 +596,76 @@ export function MeasureEditor({
                 })
               }}
             />
-            <Select
-              label="Value column"
+            <Picker
+              label={guided ? 'Value field' : 'Value column'}
+              {...(guided ? { optionsLayout: 'grid' as const } : {})}
               value={d.valueColumnId}
               items={valueColumns
                 .filter((c) => !!typedResultType(c.physicalType))
-                .map((c) => ({ value: c.columnId, label: c.name }))}
-              onChange={(valueColumnId) => update({ valueColumnId })}
+                .map((c) => ({
+                  value: c.columnId,
+                  label: c.name,
+                  detail: numericType(typedResultType(c.physicalType)?.type ?? '')
+                    ? 'Numeric field'
+                    : `${typedResultType(c.physicalType)?.type ?? 'Value'} field`,
+                }))}
+              onChange={(valueColumnId) => {
+                const name =
+                  guided && !editing && !value.name.trim()
+                    ? (valueColumns.find((c) => c.columnId === valueColumnId)?.name ?? value.name)
+                    : value.name
+                set({ ...value, name, displayName: name, definition: { ...d, valueColumnId } })
+              }}
             />
           </div>
-          {outputLevelControl}
         </>
       )}
       {d.measureType === 'referenced' ? (
-        <>
+        <div className="measure-entry-policies">
           {numeric && !d.isConversionFactor && (
-            <Check
-              label="Editable measure"
-              value={d.editable}
-              onChange={(editable) => update({ editable })}
-            />
+            <div className={'measure-editability' + (d.editable ? ' is-editable' : '')}>
+              <label className="measure-editability-control">
+                <input
+                  type="checkbox"
+                  aria-label="Editable measure"
+                  checked={d.editable}
+                  onChange={(event) => update({ editable: event.target.checked })}
+                />
+                <span>
+                  <strong>Editable measure</strong>
+                  <small>
+                    {d.editable
+                      ? 'Editing enabled in Decision View'
+                      : 'Allow changes in Decision View'}
+                  </small>
+                </span>
+              </label>
+              <FieldHelp label="Editable measure" />
+            </div>
           )}
-          <div className="meta-grid">
-            <Select
-              label="Missing transaction value"
-              value={d.missingTransactionValue}
-              items={numeric ? ['null', 'zero'] : ['null']}
-              onChange={(v) => update({ missingTransactionValue: v as 'null' | 'zero' })}
-            />
-          </div>
-        </>
+          <fieldset className="measure-missing-policy" aria-label="Missing transaction value">
+            <legend>
+              Missing transaction value <FieldHelp label="Missing transaction value" />
+            </legend>
+            <div className="measure-missing-options">
+              {(numeric ? (['null', 'zero'] as const) : (['null'] as const)).map((policy) => (
+                <label
+                  key={policy}
+                  className={d.missingTransactionValue === policy ? 'is-selected' : ''}
+                >
+                  <input
+                    type="radio"
+                    name={missingValueGroupId}
+                    value={policy}
+                    checked={d.missingTransactionValue === policy}
+                    onChange={() => update({ missingTransactionValue: policy })}
+                  />
+                  {policy === 'null' ? 'Keep blank' : 'Use zero'}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
       ) : (
         <>
           {counted && (
@@ -700,155 +744,172 @@ export function MeasureEditor({
           )}
         </>
       )}
-      {d.measureType === 'referenced' && numeric && (
-        <ConversionSettings
-          value={d}
-          measures={data.measures}
-          ownerId={value.objectId}
-          onChange={update}
-        />
-      )}
-      {!numeric && (
-        <p className="meta-hint" role="status">
-          Result: {resultKind === 'date' ? 'Date' : resultKind === 'boolean' ? 'Boolean' : 'String'}{' '}
-          · Read only. Values are available at native and supported coarser grains; no finer-level
-          distribution.
-        </p>
-      )}
-      {showSettings && d.measureType === 'calculated' && (
-        <>
-          <Check
-            label="Nullable result"
-            value={d.resultType.nullable}
-            onChange={(nullable) => update({ resultType: { ...d.resultType, nullable } })}
+      <details
+        className={'editor-policy-settings' + (quick ? ' quick-policy-settings' : '')}
+        open={!guided || quick || undefined}
+        onInvalidCapture={(event) => {
+          event.currentTarget.open = true
+        }}
+      >
+        <summary>
+          <span>Totals, editing & additional rules</span>
+          <small>
+            {d.measureType === 'calculated' && d.calculationType === 'AggregateFirst'
+              ? 'Input totals, then formula'
+              : `${aggregation.nonTime.replaceAll('_', ' ')} across items · ${aggregation.time.replaceAll('_', ' ')} over time`}
+          </small>
+        </summary>
+        {d.measureType === 'referenced' && numeric && (
+          <ConversionSettings
+            value={d}
+            measures={data.measures}
+            ownerId={value.objectId}
+            onChange={update}
           />
-        </>
-      )}
-      {showSettings &&
-        ((d.measureType === 'referenced' && !d.isConversionFactor) ||
-          (d.measureType === 'calculated' && d.calculationType === 'CalculateFirst')) && (
+        )}
+        {!numeric && (
+          <p className="meta-hint" role="status">
+            Result:{' '}
+            {resultKind === 'date' ? 'Date' : resultKind === 'boolean' ? 'Boolean' : 'String'} ·
+            Read only. Values are available at native and supported coarser grains; no finer-level
+            distribution.
+          </p>
+        )}
+        {showSettings && d.measureType === 'calculated' && (
           <>
-            <h3>Aggregation policies</h3>
-            <div className="meta-grid">
-              <Select
-                label={numeric ? 'Non-time aggregation' : 'Aggregation'}
-                disabled={resultKind === 'string'}
-                value={aggregation.nonTime}
-                items={nonTimeOptions}
-                onChange={(v) =>
-                  update({
-                    aggregation: {
-                      ...aggregation,
-                      nonTime: v as Aggregation['nonTime'],
-                      ...(!numeric ? { time: v as Aggregation['time'] } : {}),
-                    },
-                  })
-                }
-              />
-              {numeric && (
+            <Check
+              label="Nullable result"
+              value={d.resultType.nullable}
+              onChange={(nullable) => update({ resultType: { ...d.resultType, nullable } })}
+            />
+          </>
+        )}
+        {showSettings &&
+          ((d.measureType === 'referenced' && !d.isConversionFactor) ||
+            (d.measureType === 'calculated' && d.calculationType === 'CalculateFirst')) && (
+            <>
+              <h3>Aggregation policies</h3>
+              <div className="meta-grid">
                 <Select
-                  label="Time aggregation"
-                  value={aggregation.time}
-                  items={timeOptions}
+                  label={numeric ? 'Non-time aggregation' : 'Aggregation'}
+                  disabled={resultKind === 'string'}
+                  value={aggregation.nonTime}
+                  items={nonTimeOptions}
                   onChange={(v) =>
-                    update({ aggregation: { ...aggregation, time: v as Aggregation['time'] } })
-                  }
-                />
-              )}
-              {numeric && (
-                <Select
-                  label="Aggregation order"
-                  value={aggregation.order ?? 'nonTimeThenTime'}
-                  items={[
-                    { value: 'nonTimeThenTime', label: 'Non-time, then Time' },
-                    { value: 'timeThenNonTime', label: 'Time, then non-time' },
-                  ]}
-                  onChange={(order) =>
                     update({
-                      aggregation: { ...aggregation, order: order as Aggregation['order'] },
+                      aggregation: {
+                        ...aggregation,
+                        nonTime: v as Aggregation['nonTime'],
+                        ...(!numeric ? { time: v as Aggregation['time'] } : {}),
+                      },
                     })
                   }
                 />
-              )}
-              <Select
-                label="Null input policy"
-                value={aggregation.nullInputPolicy}
-                items={['ignore', 'propagate']}
-                onChange={(v) =>
-                  update({
-                    aggregation: { ...aggregation, nullInputPolicy: v as 'ignore' | 'propagate' },
-                  })
-                }
-              />
-              <Select
-                label="All-null result"
-                value={aggregation.allNullResult}
-                items={numeric ? ['null', 'zero'] : ['null']}
-                onChange={(v) =>
-                  update({ aggregation: { ...aggregation, allNullResult: v as 'null' | 'zero' } })
-                }
-              />
-            </div>
-          </>
-        )}
-      {showSettings &&
-        numeric &&
-        ((d.measureType === 'referenced' && !d.isConversionFactor) ||
-          (d.measureType === 'calculated' &&
-            d.calculationType === 'CalculateFirst' &&
-            !(baseLevelId && d.nativeGrainId === baseLevelId))) && (
-          <>
-            <h3>Dis-Aggregation policies</h3>
-            <p className="meta-hint">
-              Used for user edits. Materialisation splits SUM axes equally and repeats other axes.
-            </p>
-            <div className="meta-grid">
-              <Select
-                label="Dis-aggregation policy"
-                value={d.allocation?.mode ?? 'none'}
-                items={[
-                  { value: 'none', label: 'None — repeat value' },
-                  { value: 'equal', label: 'Equal' },
-                  { value: 'weighted', label: 'Weighted' },
-                  { value: 'weighted_by_self', label: 'Weighted by self' },
-                ]}
-                onChange={(v) =>
-                  update({
-                    allocation: {
-                      mode: v as 'none' | 'equal' | 'weighted' | 'weighted_by_self',
-                      ...(v === 'weighted' ? { basisMeasureId: '' } : {}),
-                    },
-                  })
-                }
-              />
-              {d.allocation?.mode === 'weighted' && (
+                {numeric && (
+                  <Select
+                    label="Time aggregation"
+                    value={aggregation.time}
+                    items={timeOptions}
+                    onChange={(v) =>
+                      update({ aggregation: { ...aggregation, time: v as Aggregation['time'] } })
+                    }
+                  />
+                )}
+                {numeric && (
+                  <Select
+                    label="Aggregation order"
+                    value={aggregation.order ?? 'nonTimeThenTime'}
+                    items={[
+                      { value: 'nonTimeThenTime', label: 'Non-time, then Time' },
+                      { value: 'timeThenNonTime', label: 'Time, then non-time' },
+                    ]}
+                    onChange={(order) =>
+                      update({
+                        aggregation: { ...aggregation, order: order as Aggregation['order'] },
+                      })
+                    }
+                  />
+                )}
                 <Select
-                  label="Dis-aggregation basis measure"
-                  value={d.allocation.basisMeasureId ?? ''}
-                  items={options(data.measures.filter((m) => m.objectId !== value.objectId))}
-                  onChange={(basisMeasureId) =>
-                    update({ allocation: { mode: 'weighted', basisMeasureId } })
+                  label="Null input policy"
+                  value={aggregation.nullInputPolicy}
+                  items={['ignore', 'propagate']}
+                  onChange={(v) =>
+                    update({
+                      aggregation: { ...aggregation, nullInputPolicy: v as 'ignore' | 'propagate' },
+                    })
                   }
                 />
-              )}
-            </div>
-
-            {d.allocation?.mode === 'weighted_by_self' && (
+                <Select
+                  label="All-null result"
+                  value={aggregation.allNullResult}
+                  items={numeric ? ['null', 'zero'] : ['null']}
+                  onChange={(v) =>
+                    update({ aggregation: { ...aggregation, allNullResult: v as 'null' | 'zero' } })
+                  }
+                />
+              </div>
+            </>
+          )}
+        {showSettings &&
+          numeric &&
+          ((d.measureType === 'referenced' && !d.isConversionFactor) ||
+            (d.measureType === 'calculated' &&
+              d.calculationType === 'CalculateFirst' &&
+              !(baseLevelId && d.nativeGrainId === baseLevelId))) && (
+            <>
+              <h3>Dis-Aggregation policies</h3>
               <p className="meta-hint">
-                Uses this measure’s populated values at the edit write level (Base when reachable,
-                otherwise its output level) as proportional weights.
+                Used for user edits. Materialisation splits SUM axes equally and repeats other axes.
               </p>
-            )}
-          </>
+              <div className="meta-grid">
+                <Select
+                  label="Dis-aggregation policy"
+                  value={d.allocation?.mode ?? 'none'}
+                  items={[
+                    { value: 'none', label: 'None — repeat value' },
+                    { value: 'equal', label: 'Equal' },
+                    { value: 'weighted', label: 'Weighted' },
+                    { value: 'weighted_by_self', label: 'Weighted by self' },
+                  ]}
+                  onChange={(v) =>
+                    update({
+                      allocation: {
+                        mode: v as 'none' | 'equal' | 'weighted' | 'weighted_by_self',
+                        ...(v === 'weighted' ? { basisMeasureId: '' } : {}),
+                      },
+                    })
+                  }
+                />
+                {d.allocation?.mode === 'weighted' && (
+                  <Select
+                    label="Dis-aggregation basis measure"
+                    value={d.allocation.basisMeasureId ?? ''}
+                    items={options(data.measures.filter((m) => m.objectId !== value.objectId))}
+                    onChange={(basisMeasureId) =>
+                      update({ allocation: { mode: 'weighted', basisMeasureId } })
+                    }
+                  />
+                )}
+              </div>
+
+              {d.allocation?.mode === 'weighted_by_self' && (
+                <p className="meta-hint">
+                  Uses this measure’s populated values at the edit write level (Base when reachable,
+                  otherwise its output level) as proportional weights.
+                </p>
+              )}
+            </>
+          )}
+        {showSettings && numeric && !counted && (
+          <MeasureBaseVisibility
+            definition={d}
+            levels={dimensionMembers.levels}
+            base={base}
+            baseLevelId={baseLevelId}
+          />
         )}
-      {showSettings && numeric && !counted && (
-        <MeasureBaseVisibility
-          definition={d}
-          levels={dimensionMembers.levels}
-          base={base}
-          baseLevelId={baseLevelId}
-        />
-      )}
+      </details>
       {error && (
         <p className="meta-error" role="alert">
           {error}

@@ -1,3 +1,6 @@
+import { suggestTransactionKeys } from './transactionKeyMatching'
+import { useDraftTracker } from '../../workspace/useDraftTracker'
+import { ChoicePicker } from '../../workspace/ChoicePicker'
 import { saveBeforePreview } from './savedPreview'
 import { ViewSqlButton } from '../../components/ViewSqlButton'
 import { useDimensionCatalog } from '../useDimensionCatalog'
@@ -25,7 +28,7 @@ import { FieldHelp } from '../../components/FieldHelp'
 import { useState } from 'react'
 import { TransactionCalendarEditor } from './TransactionCalendarEditor'
 import { type Dimension, type SourceColumn, type Transaction } from '../types'
-import { Actions, IdentityFields, options, Select, Check, Checks, type EditorProps } from './Fields'
+import { Actions, IdentityFields, Select, Check, Checks, type EditorProps } from './Fields'
 export function TransactionEditor({
   initial,
   data,
@@ -34,11 +37,14 @@ export function TransactionEditor({
   onSaveForPreview,
   onCancel,
   busy,
+  guided = false,
+  onDirty,
   base,
 }: EditorProps<Transaction> & {
   base?: string
   onCreated?: (transaction: Transaction & { version: number }, close: boolean) => void
 }) {
+  const Picker = guided ? ChoicePicker : Select
   const [value, set] = useState(() =>
     initial.definition.resolution
       ? {
@@ -61,6 +67,7 @@ export function TransactionEditor({
     initial.definition.grainColumnIds ??
       initial.definition.keyMappings.map((mapping) => mapping.sourceColumnId),
   )
+  useDraftTracker({ value, createGrain, grainKeys, measureDrafts }, initial, onDirty)
   const [onboardingBusy, setOnboardingBusy] = useState(false)
   const [createdLevel, setCreatedLevel] = useState<Dimension | null>(null)
   const [calendarColumns, setCalendarColumns] = useState<SourceColumn[]>([])
@@ -83,6 +90,38 @@ export function TransactionEditor({
   const pivotReady = !d.pivot?.enabled || pivotColumns !== null
   const inputColumns = d.pivot?.enabled ? (pivotColumns ?? []) : (source?.definition.columns ?? [])
   const grainColumns = d.calendarResolution ? calendarColumns : inputColumns
+  const manualKeyMappings = useRef(new Set<string>())
+  const matchingContext = JSON.stringify([d.sourceId, d.dimensionId, createGrain, d.mappingMode])
+  const previousMatchingContext = useRef(matchingContext)
+  const matchingSchema = JSON.stringify(
+    grainColumns.map((column) => [column.columnId, column.name]),
+  )
+  const matchingKeys = JSON.stringify(
+    level?.definition.grain.columns.map((column) => [column.grainColumnId, column.name]),
+  )
+  useEffect(() => {
+    if (previousMatchingContext.current !== matchingContext) {
+      manualKeyMappings.current.clear()
+      previousMatchingContext.current = matchingContext
+    }
+    if (createGrain || d.mappingMode !== 'direct' || !level || !pivotReady || !grainColumns.length)
+      return
+    set((current) => {
+      const keyMappings = suggestTransactionKeys(
+        level,
+        grainColumns,
+        current.definition.keyMappings,
+        manualKeyMappings.current,
+      )
+      return keyMappings.some(
+        (mapping, index) =>
+          mapping.sourceColumnId !== current.definition.keyMappings[index].sourceColumnId,
+      )
+        ? { ...current, definition: { ...current.definition, keyMappings } }
+        : current
+    })
+  }, [matchingContext, matchingSchema, matchingKeys, pivotReady])
+
   const measureColumns = measureValueColumns(
     !createGrain && d.mappingMode === 'resolve_multi_grain'
       ? grainColumns
@@ -151,11 +190,28 @@ export function TransactionEditor({
       <fieldset disabled={busy || previewBusy || onboardingBusy}>
         <IdentityFields value={value} editing={editing} onChange={(v) => set({ ...value, ...v })} />
         <div className="meta-grid">
-          <Select
-            label="Managed table"
+          <Picker
+            label={guided ? 'Source table' : 'Managed table'}
             value={d.sourceId}
-            items={options(data.sources.filter((s) => s.definition.inScope))}
+            items={data.sources
+              .filter(
+                (s) =>
+                  s.definition.inScope &&
+                  (!s.definition.category || s.definition.category === 'transaction'),
+              )
+              .map((s) => ({
+                value: s.objectId,
+                label: s.name,
+                detail: `${s.definition.columns.length} fields · ${s.definition.columns
+                  .slice(0, 3)
+                  .map((c) => c.name)
+                  .join(', ')}`,
+              }))}
             onChange={(sourceId) => {
+              if (guided && !editing && !value.name.trim()) {
+                const name = data.sources.find((s) => s.objectId === sourceId)?.name ?? ''
+                set((current) => ({ ...current, name, displayName: name }))
+              }
               setMeasureDrafts([])
               setGrainKeys([])
               update({
@@ -284,7 +340,7 @@ export function TransactionEditor({
         />
         <section className="transaction-grain-section" aria-label="Grain Selection">
           <div className="transaction-grain-heading">
-            <h3>Grain Selection</h3>
+            <h3>{guided ? 'Row identifiers' : 'Grain Selection'}</h3>
             <span className="badge">Required</span>
           </div>
           <fieldset className="measure-type-control" disabled={!source || !pivotReady}>
@@ -318,7 +374,13 @@ export function TransactionEditor({
                       })
                     }}
                   />
-                  <span>{label}</span>
+                  <span>
+                    {guided
+                      ? mode === 'create_grain'
+                        ? 'Use fields in this dataset'
+                        : 'Match an existing business list'
+                      : label}
+                  </span>
                 </label>
               ))}
             </div>
@@ -433,13 +495,14 @@ export function TransactionEditor({
                       value: c.columnId,
                       label: c.name,
                     }))}
-                    onChange={(sourceColumnId) =>
+                    onChange={(sourceColumnId) => {
+                      manualKeyMappings.current.add(m.grainColumnId)
                       update({
                         keyMappings: d.keyMappings.map((x, j) =>
                           i === j ? { ...x, sourceColumnId } : x,
                         ),
                       })
-                    }
+                    }}
                   />
                 ))}
               </div>

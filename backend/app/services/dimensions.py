@@ -34,10 +34,22 @@ class DimensionService(ObjectService):
             if population["operation"] == "distinct_projection"
             else [f["sourceId"] for f in population["factors"]]
         )
-        if any(by_id.get(oid, {}).get("kind") != "dimension" for oid in inputs):
+
+        def allowed_input(object_id):
+            target = by_id.get(object_id, {})
+            if target.get("kind") == "dimension":
+                return True
+            return (
+                population["operation"] == "cartesian_product"
+                and target.get("kind") == "source"
+                and target.get("definition", {}).get("category") == "supporting"
+                and target["definition"].get("inScope", False)
+            )
+
+        if any(not allowed_input(object_id) for object_id in inputs):
             raise MetadataError(
                 "dimension_population_required",
-                "Derived Dimension inputs must be semantic Dimensions, not physical Source tables.",
+                "Derived Dimension inputs must be semantic Dimensions or scoped Supporting Tables.",
             )
 
     def prepare_document(self, document, objects):

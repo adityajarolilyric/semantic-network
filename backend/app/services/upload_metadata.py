@@ -5,6 +5,7 @@ from time import monotonic
 from uuid import uuid4
 
 from ..core.errors import Conflict, MetadataError
+from ..domain.naming import automatic_name, occupied_names
 from ..domain.typed_values import NUMERIC, result_type
 from ..engine.sql.contracts import digest
 from ..repositories.metadata import metadata_repositories
@@ -63,6 +64,10 @@ class UploadMetadataService(Service):
                 for obj in objects
                 if obj["kind"] == "source" and obj["definition"]["tableName"] == table
             )
+            # Explicit categorisation takes precedence over upload inference,
+            # including after the user deliberately removes a definition.
+            if source["definition"].get("category") is not None:
+                return []
             # A retried upload must never replace manually authored metadata.
             if any(
                 (
@@ -153,7 +158,17 @@ class UploadMetadataService(Service):
             and managed["definitionHash"] == binding["definitionHash"]
         )
 
-    def defaults(self, source, model_id, revision_id, objects):
+    def defaults(
+        self,
+        source,
+        model_id,
+        revision_id,
+        objects,
+        *,
+        category=None,
+        key_column_ids=None,
+        identity_token=None,
+    ):
         columns = source["definition"]["columns"]
         numeric = [
             col
@@ -161,12 +176,21 @@ class UploadMetadataService(Service):
             if (result_type(col["physicalType"]) or {}).get("type") in NUMERIC
         ]
         keys = [col for col in columns if col not in numeric] if numeric else columns
-        if not keys or len(keys) > 32 or len(numeric) > 128:
+        if key_column_ids is not None:
+            keys = [col for col in columns if col["columnId"] in key_column_ids]
+        as_transaction = category == "transaction" or (
+            category is None and bool(numeric)
+        )
+        if not keys or len(keys) > 32 or (as_transaction and len(numeric) > 128):
             return [], [
                 "Table scoped. Choose grain keys and create its semantic object manually: automatic setup requires 1–32 non-numeric keys and at most 128 numeric measures."
             ]
-        token = digest(["uploaded-table", source["objectId"]])[:28]
-        common = {"name": source["name"], "displayName": source["name"]}
+        token = identity_token or digest(["uploaded-table", source["objectId"]])[:28]
+        entity_name = automatic_name(
+            source["name"],
+            occupied_names(objects, "entity", exclude_ids=[source["objectId"]]),
+        )
+        common = {"name": entity_name, "displayName": entity_name}
         timestamp = now()
         metadata = {
             **scope(model_id, revision_id),
@@ -174,7 +198,7 @@ class UploadMetadataService(Service):
             "createdAt": timestamp,
             "updatedAt": timestamp,
         }
-        if numeric:
+        if category == "transaction" or (category is None and numeric):
             payload = TransactionCreateInput.model_validate(
                 {
                     **common,

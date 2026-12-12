@@ -1,5 +1,25 @@
 # User flow
 
+## Workspace experience
+
+One shared sidebar is used on every screen. It contains **Overview**, **Data library**, **Decision View**, **Relationship map**, and the **Objects** explorer. **Entities** groups **Dimensions**, **Transactions** and **Supporting Tables**; **Metrics** groups sourced and calculated Measures. Search, expandable groups, keyboard navigation and Add actions operate in this same panel. There is no second navigation rail or page-specific theme.
+
+**Overview** shows saved object counts and recent definitions. Recent items open their own inspector. **Nuke everything** is visible in the Overview action bar and requires explicit confirmation; the existing reset operation removes data and definitions, then leaves one empty default model and draft revision. Counts do not imply build readiness; build status remains in Decision View.
+
+Selecting an object opens an inspector: its source, keys and configured rules appear above the content. Entities have **Attributes**, **Number fields**, **Preview** and **Definition** tabs. Metrics show **Definition** and **Preview**, with their actual aggregation, missing-value and editing policies. **Used by** and **Linked to** come from explicit saved references, including formula inputs; they do not prove cross-grain compatibility. Internal transaction grains are not presented as extra user objects or counted as consumers.
+
+**Data library → Category** changes a table's semantic role. Existing roles are inferred and labelled automatic until explicitly assigned. Manage a table first, then choose Dimensions, Transactions or Supporting Tables. The review dialog shows the selected keys and the definitions to create/replace. Transactions receive the existing numeric-measure defaults; Dimensions expose their source columns, with the chosen keys. Supporting Tables keep the source available without creating semantic definitions or measures.
+
+Role changes are blocked if a removed definition is referenced by measures, other Dimensions/Transactions, evidence/examples, or the selected Base Dimension. The dialog identifies these blockers; no dependent definitions are silently deleted. Unused definitions may be replaced after review. The physical source table, its name and rows remain unchanged. Explicitly assigned sources are not reclassified by an upload retry.
+
+Field lists read the semantic output schema, so transformed/exposed fields are shown rather than raw long-format columns. Preview reads the saved transformed view, shows at most 50 rows with the total count, and offers Output SQL. Metric previews select that metric's built representation. Missing/stale builds are reported rather than silently building. Unsaved definitions must be saved before preview; raw preview remains available for direct source-backed entities.
+
+**Edit definition** opens the complete editor inline. Selecting a new creation method also opens that editor directly. Searchable input choices show field summaries; blank new names are suggested from the selected dataset/value field, while user-entered names are retained. Tutorial introductions, guided step rails and draft-review panels are removed. Contextual field help, validation, transformations, raw/saved previews, SQL, final keys, hidden helper fields and policy controls remain available. Base selection stays under **Planning defaults**.
+
+Save keeps the selected object open and advances its concurrency version. Drafts survive switching between inspector tabs. A Stay/Discard prompt protects them before selecting another object, changing workspace section, starting another definition or reloading metadata. Browser refresh/close uses its native warning. Failed saves preserve the draft; delete retains explicit confirmation. Changing a Dimension population strategy remains an unsaved edit until committed.
+
+The shared sidebar renders the existing metadata state through a portal; it does not load a separate copy of the model. Authoritative definitions remain on the server. Existing Decision View selection persistence and URL tab identifiers are unchanged. On smaller screens the same sidebar becomes a top navigation area, and Objects can be collapsed.
+
 Current simplified flow: **Sources → Dimensions → Transactions → Measures → Decision View**. A Transaction can create its Dimension from selected keys, so defining Dimensions separately is optional. Select one Base Dimension. Source-backed Dimension Save stores metadata; derived Dimension Save also builds its table and any required ancestors. Preview up to 50 rows with a total count. Build Semantic prepares Dimension populations and then LEFT JOINs policy-aggregated measures. Context Graph explains which selections can be plotted together. See [Dimensions](DIMENSIONS.md) for the current lifecycle; older dated notes below describe prior editor details.
 
 
@@ -300,3 +320,21 @@ Formula validation errors identify measures and output dimensions by their user-
 
 
 For Dimension/Transaction transformations, Save publishes that object's independent view. Raw Data Preview shows the uploaded physical rows; normal Preview shows the saved transformed view. If the form is new or changed, Preview asks to Save first and stays in the editor afterward. Build Semantic Network refreshes dependent saved views before populations and measures. See [saved-view behaviour](OBJECT_VIEWS.md).
+
+Dimension creation also accepts Supporting Tables directly or as factors alongside semantic Dimensions. Supporting Tables keep their category; consuming one creates a separate Dimension definition and does not modify source data.
+
+Source, multiple-input and parent-derived Dimension populations use compact searchable field selectors. Fields selected as grain keys are excluded from attribute choices. Promoting an already-selected attribute to a key removes its attribute entry in the same draft update; Cartesian factor projections retain the field once. Removing a key makes it available for attribute selection again.
+
+Multiple-table Dimension creation starts with one searchable table dropdown. Selected inputs appear as tabs, and only the active table shows its key/attribute selectors. Adding an input preselects its declared keys (Dimension grain keys or Supporting Table source keys); saved/manual selections remain unchanged on reopen. Removing an input removes only that input’s draft keys and attributes. Supporting Tables expose a versioned Primary keys editor; new Supporting category assignments require keys. Existing tables are not silently assigned guessed keys.
+
+Join columns are omitted from optional attribute choices: Dimension relationships exclude all currently mapped member columns, and Transaction multi-grain retention excludes source matching fields (including legacy selector/value and date-range match inputs). Choices update as mappings change. Previously saved output fields remain in metadata to preserve dependent definitions; hiding a choice does not silently delete its existing output.
+
+Transaction direct mapping suggests unassigned keys by name against the final Pivot/Date-resolution schema. Exact names take priority, followed by case/separator/camel-case equivalence, qualified names and high-confidence typo matches. Ambiguous matches and competing claims remain unassigned; no source column is automatically reused. Saved/manual choices, including an explicitly cleared choice, are preserved. Suggestions are draft UI values and normal server validation still applies when saving.
+
+A population-table tab counts the input key fields selected in its own key selector, including fields used only for joins. This count is independent of the final output Dimension grain (for example, Product/Location IDs may populate Brand/Zone keys through relationships).
+
+Add metric opens the Measure definition form immediately. Reference and Calculated are selected using the inline Measure type switch; no separate intent/chooser screen is shown. Calculated mode retains AggregateFirst and the default output context.
+
+Names are checked by the backend on creation and rename. Dimensions, Transactions and Supporting Tables share one naming group; Measures use their own. Case and surrounding whitespace do not distinguish names. Manual duplicates show a readable conflict. Automatic measure creation uses the column name first, then the source-table prefix and a numeric suffix as needed; users do not need to rename uploaded files. Existing names are preserved on retries.
+
+Referenced Measure forms keep the inherited Output grain internal. Editable is a prominent toggle beside horizontal Missing transaction value radio choices (Keep blank / Use zero for numeric values; Keep blank only for non-numeric values). Value-field choices use a compact searchable grid. Duplicate-name errors give one concise explanation and a currently available name suggestion; request references remain available under collapsed Technical details.

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .common import (
     Description,
@@ -23,10 +23,18 @@ class SourceColumn(Schema):
 
 
 class SourceDefinition(Schema):
+    category: Literal["dimension", "transaction", "supporting"] | None = None
     tableName: Name
     inScope: bool = True
     keyColumns: list[Identifier] = Field(default_factory=list, max_length=32)
     columns: list[SourceColumn] = Field(min_length=1, max_length=2000)
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        value = handler(self)
+        if value.get("category") is None:
+            value.pop("category", None)
+        return value
 
     @model_validator(mode="after")
     def validate_columns(self):

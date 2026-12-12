@@ -150,7 +150,7 @@ class ApplicationFactory:
             ModelAPI(container.models),
             WorkspaceAPI(container.workspace, container.workspace_reset),
             RevisionAPI(container.revisions),
-            SourceAPI(container.sources),
+            SourceAPI(container.sources, container.source_categories),
             ManagedTablesAPI(container.managed_tables, container.pivot_suggestions),
             EngineAPI(container.managed_tables),
             SourceRegistrationAPI(container.source_registration),

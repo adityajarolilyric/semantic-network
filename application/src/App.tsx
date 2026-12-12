@@ -1,6 +1,6 @@
-import { WorkspaceReset } from './components/WorkspaceReset'
-import { useState } from 'react'
-import { Database, FileSpreadsheet, Layers3 } from 'lucide-react'
+import { useCallback, useRef, useState } from 'react'
+import { ChevronDown, Layers3 } from 'lucide-react'
+import { workspacePages, pageFor } from './workspace/navigation'
 import { MetadataWorkspace, tabs, type Tab } from './metadata/MetadataWorkspace'
 import { DataPreview } from './components/DataPreview'
 import { TableCatalog } from './components/TableCatalog'
@@ -16,13 +16,21 @@ export default function App() {
         : requested === 'levels' || requested === 'dimensionMembers'
           ? 'dimensions'
           : requested
-    return tabs.find((t) => t.id === value)?.id ?? 'sources'
+    return tabs.find((t) => t.id === value)?.id ?? 'overview'
   })
-  const onTab = (value: Tab) => {
+  const navigationGuard = useRef<((tab: Tab) => void) | null>(null)
+  const [explorerHost, setExplorerHost] = useState<HTMLDivElement | null>(null)
+  const [objectsOpen, setObjectsOpen] = useState(true)
+  const applyTab = useCallback((value: Tab) => {
     setTab(value)
     const url = new URL(location.href)
     url.searchParams.set('tab', value)
     history.replaceState(null, '', url)
+  }, [])
+  const onTab = (value: Tab) => {
+    if (value === tab) return
+    if (navigationGuard.current) navigationGuard.current(value)
+    else applyTab(value)
   }
   const sources = useSources()
   const connected = sources.status?.connected
@@ -38,64 +46,70 @@ export default function App() {
           </div>
           <span>Semantic</span>
         </div>
-        <div className="workspace-label">DATA WORKSPACE</div>
         <nav aria-label="Workspace">
-          {tabs
-            .filter((item) => item.id !== 'managed')
+          {workspacePages
+            .filter(
+              (page) => !['dimensions', 'transactions', 'measures', 'supporting'].includes(page.id),
+            )
             .map((item) => (
               <button
                 key={item.id}
                 className={'nav-item ' + (tab === item.id ? 'active' : '')}
+                aria-label={item.label}
+                title={item.label}
                 onClick={() => onTab(item.id)}
                 aria-current={tab === item.id ? 'page' : undefined}
               >
-                <Database size={18} aria-hidden="true" />
-                {item.label}
+                <item.icon size={18} strokeWidth={1.7} aria-hidden="true" />
+                <span>{item.label}</span>
               </button>
             ))}
         </nav>
-        <div className="sidebar-footer">
-          <FileSpreadsheet size={19} aria-hidden="true" />
-          <p>
-            Good models start
-            <br />
-            with good source data.
-          </p>
-        </div>
+        <section className="sidebar-catalog">
+          <button
+            className="sidebar-catalog-toggle"
+            type="button"
+            aria-expanded={objectsOpen}
+            onClick={() => setObjectsOpen(!objectsOpen)}
+          >
+            Objects
+            <ChevronDown size={14} />
+          </button>
+          <div ref={setExplorerHost} className="sidebar-explorer-slot" hidden={!objectsOpen} />
+        </section>
       </aside>
       <div className="main-shell">
         <header className="topbar">
           <span>
             Workspace <span className="breadcrumb-divider">/</span>{' '}
-            <strong>{tabs.find((t) => t.id === tab)?.label}</strong>
+            <strong>{pageFor(tab).label}</strong>
           </span>
-          <div
-            className={`connection-status ${connected ? 'connected' : sources.refreshing ? 'checking' : 'disconnected'}`}
-            role="status"
-          >
-            <span className="connection-dot" aria-hidden="true" />
-            {connected
-              ? 'ClickHouse connected'
-              : sources.refreshing
-                ? 'Checking connection'
-                : 'Connection unavailable'}
+          <div className="topbar-right">
+            <div
+              className={`connection-status ${connected ? 'connected' : sources.refreshing ? 'checking' : 'disconnected'}`}
+              role="status"
+            >
+              <span className="connection-dot" aria-hidden="true" />
+              {connected
+                ? 'Data connection active'
+                : sources.refreshing
+                  ? 'Checking connection'
+                  : 'Connection unavailable'}
+            </div>
           </div>
         </header>
         <main id="main-content">
           <div className="page-heading">
-            <h1>{tabs.find((t) => t.id === tab)?.label}</h1>
-            <p>
-              {tab === 'sources'
-                ? 'Bring your data in. Explore it before you start modeling.'
-                : tab === 'context-graph'
-                  ? 'Trace dimension lineage, transaction mappings and measure output grains.'
-                  : tab === 'decision-view'
-                    ? 'Explore dimension attributes and measures in a planning pivot.'
-                    : 'Capture the meaning, grain, and policies behind your data.'}
-            </p>
+            <div>
+              <h1>{pageFor(tab).label}</h1>
+            </div>
           </div>
-          {tab === 'sources' && <WorkspaceReset />}
-          <MetadataWorkspace tab={tab} onTab={onTab}>
+          <MetadataWorkspace
+            tab={tab}
+            onTab={applyTab}
+            navigationGuard={navigationGuard}
+            explorerHost={explorerHost}
+          >
             {(management) => (
               <>
                 <div className="source-workspace">
@@ -136,7 +150,7 @@ export default function App() {
           </MetadataWorkspace>
         </main>
         <footer className="app-footer">
-          <span>Semantic workspace</span>
+          <span>Semantic · Planning workspace</span>
           <span>
             CSV uploads · {sources.status?.maxCsvRows.toLocaleString() ?? '5,000'} rows per file
           </span>

@@ -124,7 +124,9 @@ def test_invalid_update_rolls_back_revision_and_object(populated):
     payload = definition("dim_product")
     payload["definition"]["sourceId"] = "missing"
     response = populated.put(
-        ROOT + "/dimension-members/dim_product", json=payload, headers={"If-Match": '"1"'}
+        ROOT + "/dimension-members/dim_product",
+        json=payload,
+        headers={"If-Match": '"1"'},
     )
     assert response.status_code == 422
     assert populated.get(ROOT).json()["version"] == before["version"]
@@ -172,7 +174,9 @@ def test_published_definitions_immutable_and_clone_is_independent(populated):
     payload["displayName"] = "Products v2"
     assert (
         populated.put(
-            root2 + "/dimension-members/dim_product", json=payload, headers={"If-Match": '"1"'}
+            root2 + "/dimension-members/dim_product",
+            json=payload,
+            headers={"If-Match": '"1"'},
         ).status_code
         == 200
     )
@@ -256,12 +260,15 @@ def test_time_dimension_flag_contract(populated):
     payload["isTimeDim"] = False
     assert (
         populated.put(
-            ROOT + "/dimension-members/dim_time", json=payload, headers={"If-Match": '"1"'}
+            ROOT + "/dimension-members/dim_time",
+            json=payload,
+            headers={"If-Match": '"1"'},
         ).status_code
         == 422
     )
     payload = definition("dim_time")
     payload["objectId"] = "dim_other_time"
+    payload["name"] = payload["displayName"] = "Other Time"
     assert populated.post(ROOT + "/dimension-members", json=payload).status_code == 422
 
 

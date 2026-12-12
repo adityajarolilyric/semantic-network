@@ -1,3 +1,6 @@
+import { withoutJoinFields, retainMappedAttributes } from './mappingAttributes'
+import { CompactFields, FieldSelector } from './DimensionFieldSelection'
+import { useDraftTracker } from '../../workspace/useDraftTracker'
 import { saveBeforePreview } from './savedPreview'
 import { ViewSqlButton } from '../../components/ViewSqlButton'
 import { useDimensionCatalog } from '../useDimensionCatalog'
@@ -16,7 +19,7 @@ import { projectionBindings } from '../projectionBindings'
 import { dimensionKeyOptions } from '../dimensionKeyOptions'
 import { PopulationRemapping, type PopulationMappingOption } from './PopulationRemapping'
 import { inputOf, type Binding, type GrainColumn, type Dimension, type Population } from '../types'
-import { Check, Checks, IdentityFields, options, Select, type EditorProps } from './Fields'
+import { Checks, IdentityFields, options, Select, type EditorProps } from './Fields'
 export function DimensionEditor({
   initial,
   data,
@@ -25,18 +28,22 @@ export function DimensionEditor({
   onSaveForPreview,
   onCancel,
   busy,
+  onDirty,
   base,
   savedVersion,
   readOnly = false,
+  onSourcePopulation,
 }: EditorProps<Dimension> & {
   base?: string
   savedVersion?: number
   onBuilt?: () => void
   onPersisted?: (input: Dimension, version: number, close: boolean) => void
   readOnly?: boolean
+  onSourcePopulation?: (value: Dimension) => void
 }) {
   const dimensionMembers = useDimensionCatalog(data, base)
   const [value, set] = useState(initial)
+  useDraftTracker(value, initial, onDirty)
   const form = useRef<HTMLFormElement>(null)
   const [tableStatus, setTableStatus] = useState<DimensionTableStatus | null>(null)
   const actionInFlight = useRef(false)
@@ -117,6 +124,7 @@ export function DimensionEditor({
   const [freshPopulation, setFreshPopulation] = useState(
     initial.definition.grain.columns.length === 0,
   )
+  const [activePopulationInput, setActivePopulationInput] = useState('')
   const [activeDimension, setActiveDimension] = useState(
     initial.definition.memberBindings[0]?.memberCatalogId ?? '',
   )
@@ -129,14 +137,28 @@ export function DimensionEditor({
   const [parentSchema, setParentSchema] = useState<DimensionTableStatus['columns']>([])
   const [parentSchemaError, setParentSchemaError] = useState('')
   const [parentSchemaLoading, setParentSchemaLoading] = useState(false)
-  const setColumns = (columns: GrainColumn[]) =>
+  const setColumns = (columns: GrainColumn[]) => {
+    const populationAttributes = attrs.filter(
+      (attribute) =>
+        !columns.some((column) => {
+          const key = column.populationRef
+          const ref = attribute.populationRef
+          return (
+            (key.columnId && key.columnId === ref.columnId && key.factorId === ref.factorId) ||
+            ((key.sourceOutputColumnId || key.sourceGrainColumnId) &&
+              (key.sourceOutputColumnId || key.sourceGrainColumnId) === ref.sourceOutputColumnId)
+          )
+        }),
+    )
     update({
       grain: { columns, keyIds: keyIdsFor(columns) },
+      populationAttributes,
       memberBindings:
         d.population.operation === 'distinct_projection'
           ? projectionBindings(parent, columns, d.memberBindings, data.dimensionMembers)
           : [],
     })
+  }
   const populationInput = usePopulationInputColumns(
     p,
     base,
@@ -196,23 +218,26 @@ export function DimensionEditor({
   function populationAttributes(sourceId: string, factorId?: string) {
     const selected = attrs.filter((a) => (a.populationRef.factorId ?? undefined) === factorId)
     return (
-      <Checks
+      <FieldSelector
         label={
           'Population attributes from ' +
           (populationSources.items.find((s) => s.objectId === sourceId)?.name ??
             data.sources.find((s) => s.objectId === sourceId)?.name ??
             'table')
         }
-        bulk
-        items={sourceCols(sourceId).map((c) => ({
-          value: c.columnId,
-          label: c.name,
-          disabled: cols.some(
-            (k) =>
-              (k.populationRef.factorId ?? undefined) === factorId &&
-              k.populationRef.columnId === c.columnId,
-          ),
-        }))}
+        help="Population attributes"
+        allLabel="All remaining fields"
+        optionPrefix=""
+        options={sourceCols(sourceId)
+          .filter(
+            (column) =>
+              !cols.some(
+                (key) =>
+                  (key.populationRef.factorId ?? undefined) === factorId &&
+                  key.populationRef.columnId === column.columnId,
+              ),
+          )
+          .map((column) => ({ id: column.columnId, name: column.name }))}
         selected={selected.map((a) => a.populationRef.columnId!)}
         onChange={(ids) => {
           const next = [
@@ -249,6 +274,66 @@ export function DimensionEditor({
           })
         }}
       />
+    )
+  }
+  const activePopulationSource =
+    p.operation === 'cartesian_product'
+      ? (p.factors.find((factor) => factor.sourceId === activePopulationInput)?.sourceId ??
+        p.factors[0]?.sourceId)
+      : undefined
+  function selectPopulationInputs(sourceIds: string[]) {
+    if (p.operation !== 'cartesian_product') return
+    const factors = sourceIds.map(
+      (sourceId) =>
+        p.factors.find((factor) => factor.sourceId === sourceId) ?? {
+          factorId: 'f_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12),
+          sourceId,
+          selectedColumnIds:
+            populationSources.items.find((source) => source.objectId === sourceId)?.definition
+              .keyColumns ?? [],
+        },
+    )
+    const retainedFactorIds = new Set(factors.map((factor) => factor.factorId))
+    const newFactors = factors.filter(
+      (factor) => !p.factors.some((previous) => previous.factorId === factor.factorId),
+    )
+    const newColumns = newFactors.flatMap((factor) =>
+      factor.selectedColumnIds.map((columnId) => ({
+        grainColumnId:
+          savedSourceKey(factor.sourceId, columnId) ??
+          'g_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12),
+        name: sourceCols(factor.sourceId).find((column) => column.columnId === columnId)!.name,
+        populationRef: { factorId: factor.factorId, columnId },
+      })),
+    )
+    const columns = remapPopulation
+      ? cols.map((column) =>
+          column.populationRef.factorId && !retainedFactorIds.has(column.populationRef.factorId)
+            ? { ...column, populationRef: {} }
+            : column,
+        )
+      : [
+          ...cols.filter((column) => retainedFactorIds.has(column.populationRef.factorId ?? '')),
+          ...newColumns,
+        ]
+    update({
+      population: { ...p, factors },
+      grain: { columns, keyIds: remapPopulation ? d.grain.keyIds : keyIdsFor(columns) },
+      memberBindings: remapPopulation ? d.memberBindings : [],
+      populationAttributes: remapPopulation
+        ? attrs.map((attribute) =>
+            attribute.populationRef.factorId &&
+            !retainedFactorIds.has(attribute.populationRef.factorId)
+              ? { ...attribute, populationRef: {} }
+              : attribute,
+          )
+        : attrs.filter((attribute) =>
+            retainedFactorIds.has(attribute.populationRef.factorId ?? ''),
+          ),
+    })
+    setActivePopulationInput(
+      newFactors.at(-1)?.sourceId ??
+        (sourceIds.includes(activePopulationInput) ? activePopulationInput : (sourceIds[0] ?? '')),
     )
   }
   function setBinding(binding: Binding) {
@@ -370,10 +455,10 @@ export function DimensionEditor({
           <div className="measure-type-switch">
             {(
               [
-                ...(p.operation === 'source'
-                  ? [['source', 'Source-backed Dimension'] as const]
+                ...(p.operation === 'source' || onSourcePopulation
+                  ? [['source', 'From a Table'] as const]
                   : []),
-                ['cartesian_product', 'From Multiple Dimensions'],
+                ['cartesian_product', 'From Multiple Tables'],
                 ['distinct_projection', 'From Existing Dimension'],
               ] as const
             ).map(([operation, label]) => (
@@ -382,7 +467,11 @@ export function DimensionEditor({
                   type="radio"
                   name="population-method"
                   checked={p.operation === operation}
-                  onChange={() =>
+                  onChange={() => {
+                    if (operation === 'source' && onSourcePopulation) {
+                      onSourcePopulation(value)
+                      return
+                    }
                     changePopulation(
                       operation === 'source'
                         ? { operation, sourceId: '' }
@@ -390,23 +479,13 @@ export function DimensionEditor({
                           ? { operation, factors: [] }
                           : { operation, sourceDimensionId: '' },
                     )
-                  }
+                  }}
                 />
                 <span>{label}</span>
               </label>
             ))}
           </div>
         </fieldset>
-        <p className="meta-hint">
-          {p.operation === 'source'
-            ? 'Save stores the Dimension definition. Build Semantic Network in Decision View materialises its table.'
-            : 'Save stores the Dimension definition and builds its table, including required parent tables.'}{' '}
-          Preview reads its population without creating a table.
-        </p>
-        <p className="meta-hint">
-          At least one grain key is required. Together, these keys identify a planning row and must
-          be mapped by every transaction at this level.
-        </p>
         {p.operation === 'source' && (
           <>
             {p.inputTransform && (
@@ -443,17 +522,15 @@ export function DimensionEditor({
               }}
             />
             {!remapPopulation && (
-              <div className="meta-grid">
-                <Checks
+              <div className="dimension-selection-fields">
+                <FieldSelector
                   label="Grain columns"
-                  items={sourceCols(p.sourceId).map((c) => ({
-                    value: c.columnId,
-                    label: c.name,
-                    disabled:
-                      (!populationInput.configured && c.nullable) ||
-                      attrs.some(
-                        (a) => !a.populationRef.factorId && a.populationRef.columnId === c.columnId,
-                      ),
+                  help="Grain columns"
+                  optionPrefix=""
+                  options={sourceCols(p.sourceId).map((column) => ({
+                    id: column.columnId,
+                    name: column.name,
+                    disabled: !populationInput.configured && column.nullable,
                   }))}
                   selected={cols.map((c) => c.populationRef.columnId!)}
                   onChange={(ids) =>
@@ -482,131 +559,149 @@ export function DimensionEditor({
                 {populationSources.error}
               </p>
             )}
-            <div className="meta-factors">
-              {populationSources.items
-                .filter((s) => s.definition.inScope)
-                .map((source) => {
-                  const factor = p.factors.find((f) => f.sourceId === source.objectId)
-                  return (
-                    <div className="meta-subsection" key={source.objectId}>
-                      <Check
-                        label={'Include ' + source.name}
-                        value={!!factor}
-                        onChange={(include) => {
-                          const factors = include
-                            ? [
-                                ...p.factors,
-                                {
-                                  factorId:
-                                    'f_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12),
-                                  sourceId: source.objectId,
-                                  selectedColumnIds: [],
-                                },
-                              ]
-                            : p.factors.filter((f) => f.sourceId !== source.objectId)
-                          update({
-                            population: { ...p, factors },
-                            grain: remapPopulation
-                              ? {
-                                  ...d.grain,
-                                  columns: cols.map((column) =>
-                                    !include && column.populationRef.factorId === factor?.factorId
-                                      ? { ...column, populationRef: {} }
-                                      : column,
-                                  ),
-                                }
-                              : {
-                                  columns: cols.filter(
-                                    (column) => column.populationRef.factorId !== factor?.factorId,
-                                  ),
-                                  keyIds: d.grain.keyIds.filter(
-                                    (id) =>
-                                      cols.find((column) => column.grainColumnId === id)
-                                        ?.populationRef.factorId !== factor?.factorId,
-                                  ),
-                                },
-                            memberBindings: remapPopulation ? d.memberBindings : [],
-                            populationAttributes: remapPopulation
-                              ? attrs.map((column) =>
-                                  !include && column.populationRef.factorId === factor?.factorId
-                                    ? { ...column, populationRef: {} }
-                                    : column,
-                                )
-                              : attrs.filter(
-                                  (column) => column.populationRef.factorId !== factor?.factorId,
-                                ),
-                          })
-                        }}
-                      />
-                      {factor && !remapPopulation && (
-                        <div className="meta-grid">
-                          <Checks
-                            label={'Keys from ' + source.name}
-                            items={sourceCols(source.objectId).map((c) => ({
-                              value: c.columnId,
-                              label: c.name,
-                              disabled:
-                                c.nullable ||
-                                attrs.some(
-                                  (a) =>
-                                    a.populationRef.factorId === factor.factorId &&
-                                    a.populationRef.columnId === c.columnId,
-                                ),
-                            }))}
-                            selected={cols
-                              .filter((c) => c.populationRef.factorId === factor.factorId)
-                              .map((c) => c.populationRef.columnId!)}
-                            onChange={(ids) => {
-                              const columns = [
-                                ...cols.filter((c) => c.populationRef.factorId !== factor.factorId),
-                                ...ids.map((id) => ({
-                                  grainColumnId:
-                                    cols.find(
-                                      (c) =>
-                                        c.populationRef.factorId === factor.factorId &&
-                                        c.populationRef.columnId === id,
-                                    )?.grainColumnId ??
-                                    savedSourceKey(source.objectId, id) ??
-                                    'g_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12),
-                                  name: sourceCols(source.objectId).find((c) => c.columnId === id)!
-                                    .name,
-                                  populationRef: { factorId: factor.factorId, columnId: id },
-                                })),
-                              ]
-                              update({
-                                population: {
-                                  ...p,
-                                  factors: p.factors.map((f) =>
-                                    f.factorId === factor.factorId
-                                      ? {
-                                          ...f,
-                                          selectedColumnIds: [
-                                            ...ids,
-                                            ...attrs
-                                              .filter(
-                                                (a) => a.populationRef.factorId === f.factorId,
-                                              )
-                                              .map((a) => a.populationRef.columnId!),
-                                          ],
-                                        }
-                                      : f,
-                                  ),
-                                },
-                                grain: { columns, keyIds: keyIdsFor(columns) },
-                                memberBindings: [],
-                              })
-                            }}
-                          />
-                          {populationAttributes(source.objectId, factor.factorId)}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
+            <div className="dimension-population-picker">
+              <FieldSelector
+                label="Tables"
+                help="Population method"
+                optionPrefix=""
+                dropdown
+                placeholder="Select Dimensions or Supporting Tables"
+                options={populationSources.items.map((source) => ({
+                  id: source.objectId,
+                  name: source.name,
+                }))}
+                selected={p.factors.map((factor) => factor.sourceId)}
+                onChange={selectPopulationInputs}
+              />
             </div>
-            <p className="meta-hint">
-              For PLT, select Product–Location columns from the sourcing matrix and Date from Time.
-            </p>
+            {p.factors.length > 0 && (
+              <div className="dimension-input-workspace">
+                <div
+                  className="dimension-input-tabs"
+                  role="tablist"
+                  aria-label="Selected population tables"
+                >
+                  {p.factors.map((factor) => (
+                    <button
+                      key={factor.factorId}
+                      type="button"
+                      role="tab"
+                      id={'input-tab-' + factor.factorId}
+                      aria-controls={'input-panel-' + factor.factorId}
+                      aria-selected={activePopulationSource === factor.sourceId}
+                      tabIndex={activePopulationSource === factor.sourceId ? 0 : -1}
+                      onClick={() => setActivePopulationInput(factor.sourceId)}
+                      onKeyDown={(event) => {
+                        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                        event.preventDefault()
+                        const index = p.factors.indexOf(factor)
+                        const next =
+                          event.key === 'Home'
+                            ? 0
+                            : event.key === 'End'
+                              ? p.factors.length - 1
+                              : (index + (event.key === 'ArrowRight' ? 1 : p.factors.length - 1)) %
+                                p.factors.length
+                        setActivePopulationInput(p.factors[next].sourceId)
+                        document.getElementById('input-tab-' + p.factors[next].factorId)?.focus()
+                      }}
+                    >
+                      {populationSources.items.find((source) => source.objectId === factor.sourceId)
+                        ?.name ?? 'Table'}
+                      <small>
+                        {
+                          cols.filter((column) => column.populationRef.factorId === factor.factorId)
+                            .length
+                        }{' '}
+                        keys
+                      </small>
+                    </button>
+                  ))}
+                </div>
+                {populationSources.items
+                  .filter((source) => source.objectId === activePopulationSource)
+                  .map((source) => {
+                    const factor = p.factors.find((factor) => factor.sourceId === source.objectId)!
+                    return (
+                      <div
+                        className="dimension-input-panel"
+                        key={source.objectId}
+                        role="tabpanel"
+                        id={'input-panel-' + factor.factorId}
+                        aria-labelledby={'input-tab-' + factor.factorId}
+                      >
+                        {factor && !remapPopulation && (
+                          <div className="dimension-selection-fields">
+                            <FieldSelector
+                              label={'Keys from ' + source.name}
+                              help="Grain columns"
+                              optionPrefix=""
+                              options={sourceCols(source.objectId).map((column) => ({
+                                id: column.columnId,
+                                name: column.name,
+                                disabled: column.nullable,
+                              }))}
+                              selected={cols
+                                .filter((c) => c.populationRef.factorId === factor.factorId)
+                                .map((c) => c.populationRef.columnId!)}
+                              onChange={(ids) => {
+                                const columns = [
+                                  ...cols.filter(
+                                    (c) => c.populationRef.factorId !== factor.factorId,
+                                  ),
+                                  ...ids.map((id) => ({
+                                    grainColumnId:
+                                      cols.find(
+                                        (c) =>
+                                          c.populationRef.factorId === factor.factorId &&
+                                          c.populationRef.columnId === id,
+                                      )?.grainColumnId ??
+                                      savedSourceKey(source.objectId, id) ??
+                                      'g_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12),
+                                    name: sourceCols(source.objectId).find(
+                                      (c) => c.columnId === id,
+                                    )!.name,
+                                    populationRef: { factorId: factor.factorId, columnId: id },
+                                  })),
+                                ]
+                                const nextAttributes = attrs.filter(
+                                  (attribute) =>
+                                    attribute.populationRef.factorId !== factor.factorId ||
+                                    !ids.includes(attribute.populationRef.columnId!),
+                                )
+                                update({
+                                  populationAttributes: nextAttributes,
+                                  population: {
+                                    ...p,
+                                    factors: p.factors.map((f) =>
+                                      f.factorId === factor.factorId
+                                        ? {
+                                            ...f,
+                                            selectedColumnIds: [
+                                              ...ids,
+                                              ...nextAttributes
+                                                .filter(
+                                                  (a) => a.populationRef.factorId === f.factorId,
+                                                )
+                                                .map((a) => a.populationRef.columnId!),
+                                            ],
+                                          }
+                                        : f,
+                                    ),
+                                  },
+                                  grain: { columns, keyIds: keyIdsFor(columns) },
+                                  memberBindings: [],
+                                })
+                              }}
+                            />
+                            {populationAttributes(source.objectId, factor.factorId)}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+              </div>
+            )}
           </>
         )}
         {p.operation === 'distinct_projection' && (
@@ -643,16 +738,13 @@ export function DimensionEditor({
             )}
             {!remapPopulation && (
               <div className="planning-parent-fields">
-                <Checks
+                <CompactFields
                   label="Select keys from Parent keys"
                   items={(parent?.definition.grain.columns ?? [])
                     .filter((c) => parent?.definition.grain.keyIds.includes(c.grainColumnId))
                     .map((c) => ({
                       value: c.grainColumnId,
                       label: c.name,
-                      disabled: attrs.some(
-                        (a) => a.populationRef.sourceOutputColumnId === c.grainColumnId,
-                      ),
                     }))}
                   selected={cols
                     .filter((c) => c.populationRef.sourceGrainColumnId)
@@ -671,12 +763,11 @@ export function DimensionEditor({
                     ])
                   }
                 />
-                <Checks
+                <CompactFields
                   label="Make Parent attribute as a grain key"
                   bulk
                   items={parentAttributes.map((c) => ({
                     ...c,
-                    disabled: attrs.some((a) => a.populationRef.sourceOutputColumnId === c.value),
                   }))}
                   selected={cols
                     .filter((c) => c.populationRef.sourceOutputColumnId)
@@ -694,18 +785,27 @@ export function DimensionEditor({
                     ])
                   }
                 />
-                <Checks
+                <CompactFields
                   label="Select attributes from Parent"
                   bulk
-                  items={parentAttributes.map((c) => ({
-                    value: c.value,
-                    label: c.label,
-                    disabled: cols.some(
-                      (k) =>
-                        (k.populationRef.sourceGrainColumnId ??
-                          k.populationRef.sourceOutputColumnId) === c.value,
-                    ),
-                  }))}
+                  items={parentAttributes
+                    .filter(
+                      (c) =>
+                        !cols.some(
+                          (key) =>
+                            (key.populationRef.sourceGrainColumnId ??
+                              key.populationRef.sourceOutputColumnId) === c.value,
+                        ),
+                    )
+                    .map((c) => ({
+                      value: c.value,
+                      label: c.label,
+                      disabled: cols.some(
+                        (k) =>
+                          (k.populationRef.sourceGrainColumnId ??
+                            k.populationRef.sourceOutputColumnId) === c.value,
+                      ),
+                    }))}
                   selected={attrs.map((a) => a.populationRef.sourceOutputColumnId!)}
                   onChange={(ids) =>
                     update({
@@ -937,12 +1037,24 @@ export function DimensionEditor({
                           <Checks
                             label={'Attributes from ' + dim.name}
                             bulk
-                            items={dim.definition.columns
-                              .filter((c) => dim.definition.attributeColumnIds.includes(c.columnId))
-                              .map((c) => ({ value: c.columnId, label: c.displayName }))}
+                            items={withoutJoinFields(
+                              dim.definition.columns
+                                .filter((c) =>
+                                  dim.definition.attributeColumnIds.includes(c.columnId),
+                                )
+                                .map((c) => ({ value: c.columnId, label: c.displayName })),
+                              b.keyMappings.map((mapping) => mapping.memberColumnId),
+                            )}
                             selected={b.selectedAttributeColumnIds}
                             onChange={(selectedAttributeColumnIds) =>
-                              setBinding({ ...b, selectedAttributeColumnIds })
+                              setBinding({
+                                ...b,
+                                selectedAttributeColumnIds: retainMappedAttributes(
+                                  b.selectedAttributeColumnIds,
+                                  selectedAttributeColumnIds,
+                                  b.keyMappings.map((mapping) => mapping.memberColumnId),
+                                ),
+                              })
                             }
                           />{' '}
                         </div>
