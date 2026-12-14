@@ -107,9 +107,9 @@ it('keeps saved legacy rules readable but offers only Column equals attribute fo
     expect(screen.queryByLabelText('Level column')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Discover' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Remove rule' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Add matching rule' }))
-    expect(screen.getByLabelText('Match source column')).toBeVisible()
-    expect(screen.getByLabelText('Match native attribute')).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Add mapping' }))
+    expect(screen.getByLabelText('Source field for mapping 1')).toBeVisible()
+    expect(screen.getByLabelText('Dimension field for mapping 1')).toBeVisible()
     expect(request.mock.calls.every(([path]) => path.includes('/resolution/options'))).toBe(true)
   } finally {
     request.mockRestore()
@@ -251,11 +251,15 @@ it('shows only native output choices and recognises a saved related-column alias
       }}
     />,
   )
-  const selector = await screen.findByRole('option', { name: 'Native · Brand' })
+  const selector = await screen.findByRole('option', { name: 'Brand' })
   expect(selector).toBeVisible()
-  expect(screen.getByLabelText('Match native attribute')).toHaveValue('[null,"native_brand"]')
+  expect(screen.getByLabelText('Dimension field for mapping 1')).toHaveValue(
+    selector.getAttribute('value'),
+  )
   expect(screen.queryByRole('option', { name: 'Product · Brand' })).not.toBeInTheDocument()
-  expect(screen.getByLabelText('Match native attribute').querySelectorAll('option')).toHaveLength(3)
+  expect(
+    screen.getByLabelText('Dimension field for mapping 1').querySelectorAll('option'),
+  ).toHaveLength(3)
   expect(change).not.toHaveBeenCalled()
   expect(request).toHaveBeenCalledWith(
     '/models/m/revisions/r/transactions/resolution/options?dimensionId=native',
@@ -329,7 +333,7 @@ it('excludes matching columns from retained attributes and updates choices when 
   const retained = screen.getByRole('group', { name: 'Additional columns to retain' })
   expect(within(retained).queryByLabelText('brand')).not.toBeInTheDocument()
   expect(within(retained).getByLabelText('zone')).toBeVisible()
-  await userEvent.selectOptions(screen.getByLabelText('Match source column'), 'zone')
+  await userEvent.selectOptions(screen.getByLabelText('Source field for mapping 1'), 'zone')
   expect(within(retained).queryByLabelText('zone')).not.toBeInTheDocument()
   expect(within(retained).getByLabelText('brand')).toBeChecked()
   expect(

@@ -99,3 +99,8 @@ Parent attribute discovery uses `POST /dimensions/schema` with recursive virtual
 
 
 Saved objects own independent transformed views. Normal Preview requires saved changes and reads that view; Raw Preview reads the physical source. See [Save, Preview and publication rules](OBJECT_VIEWS.md).
+
+
+## Compact binding attribute selection — 15 December 2026
+
+The **Attributes from {Dimension}** selector uses the same compact searchable dropdown and selected-field chips as other Dimension field pickers. It starts closed, supports Include all/Clear and keeps join columns out of attribute choices and chips. Existing saved hidden join outputs remain preserved in metadata for dependent definitions; only visible optional selections change. Key mappings and enrichment semantics are unchanged.

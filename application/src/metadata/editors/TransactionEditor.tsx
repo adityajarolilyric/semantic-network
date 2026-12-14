@@ -1,4 +1,5 @@
 import { suggestTransactionKeys } from './transactionKeyMatching'
+import { TransactionKeyMappings } from './TransactionKeyMappings'
 import { useDraftTracker } from '../../workspace/useDraftTracker'
 import { ChoicePicker } from '../../workspace/ChoicePicker'
 import { saveBeforePreview } from './savedPreview'
@@ -45,21 +46,7 @@ export function TransactionEditor({
   onCreated?: (transaction: Transaction & { version: number }, close: boolean) => void
 }) {
   const Picker = guided ? ChoicePicker : Select
-  const [value, set] = useState(() =>
-    initial.definition.resolution
-      ? {
-          ...initial,
-          definition: {
-            ...initial.definition,
-            resolution: {
-              ...initial.definition.resolution,
-              orderColumnIds: initial.definition.resolution.orderColumnIds.slice(0, 1),
-              partitionColumnIds: [],
-            },
-          },
-        }
-      : initial,
-  )
+  const [value, set] = useState(initial)
   const dimensionMembers = useDimensionCatalog(data, base)
   const [measureDrafts, setMeasureDrafts] = useState<TransactionMeasureDraft[]>([])
   const [createGrain, setCreateGrain] = useState(!editing || !initial.definition.dimensionId)
@@ -141,6 +128,16 @@ export function TransactionEditor({
       : grainColumns,
   )
   const measuresReady = editing || transactionMeasuresComplete(measureDrafts, measureColumns)
+  const directMappingsReady =
+    !!level &&
+    level.definition.grain.keyIds.every((key) =>
+      d.keyMappings.some(
+        (mapping) =>
+          mapping.grainColumnId === key &&
+          grainColumns.some((column) => column.columnId === mapping.sourceColumnId),
+      ),
+    )
+
   const grainColumnSignature = JSON.stringify(grainColumns.map((c) => c.columnId))
   useEffect(() => {
     if (!pivotReady || (d.calendarResolution && !calendarColumns.length)) return
@@ -176,7 +173,12 @@ export function TransactionEditor({
     }
   }
   async function saveTransaction() {
-    if (!measuresReady || (createGrain && !grainKeys.length)) return
+    if (
+      !measuresReady ||
+      (createGrain && !grainKeys.length) ||
+      (!createGrain && d.mappingMode === 'direct' && !directMappingsReady)
+    )
+      return
     await onSave(transactionToSave())
   }
   return (
@@ -424,7 +426,7 @@ export function TransactionEditor({
               onChange={(resolve) =>
                 update({
                   mappingMode: resolve ? 'resolve_multi_grain' : 'direct',
-                  resolution: resolve && level ? newResolution(level) : null,
+                  resolution: resolve && level ? newResolution(level, d.keyMappings) : null,
                   keyMappings: resolve
                     ? []
                     : (level?.definition.grain.keyIds ?? []).map((grainColumnId) => ({
@@ -465,6 +467,13 @@ export function TransactionEditor({
             <>
               <TransactionResolutionEditor
                 value={d.resolution}
+                key={d.sourceId + ':' + level.objectId}
+                suggestMappings={
+                  !editing ||
+                  initial.definition.mappingMode !== 'resolve_multi_grain' ||
+                  initial.definition.dimensionId !== d.dimensionId ||
+                  initial.definition.sourceId !== d.sourceId
+                }
                 onChange={(resolution) => update({ resolution })}
                 columns={d.calendarResolution ? calendarColumns : inputColumns}
                 calendarResolved={!!d.calendarResolution}
@@ -479,33 +488,18 @@ export function TransactionEditor({
                 Map every grain key
                 <FieldHelp label="Map every grain key" />
               </h3>
-              <div className="transaction-key-mappings">
-                {d.keyMappings.map((m, i) => (
-                  <Select
-                    key={m.grainColumnId}
-                    label={
-                      (level?.name ?? 'Dimension') +
-                      '.' +
-                      (level?.definition.grain.columns.find(
-                        (c) => c.grainColumnId === m.grainColumnId,
-                      )?.name ?? m.grainColumnId)
-                    }
-                    value={m.sourceColumnId}
-                    items={(d.calendarResolution ? calendarColumns : inputColumns).map((c) => ({
-                      value: c.columnId,
-                      label: c.name,
-                    }))}
-                    onChange={(sourceColumnId) => {
-                      manualKeyMappings.current.add(m.grainColumnId)
-                      update({
-                        keyMappings: d.keyMappings.map((x, j) =>
-                          i === j ? { ...x, sourceColumnId } : x,
-                        ),
-                      })
-                    }}
-                  />
-                ))}
-              </div>
+              {level && (
+                <TransactionKeyMappings
+                  key={d.sourceId + ':' + level.objectId}
+                  level={level}
+                  columns={grainColumns}
+                  mappings={d.keyMappings}
+                  onChange={(keyMappings, changedKeys) => {
+                    changedKeys.forEach((key) => manualKeyMappings.current.add(key))
+                    update({ keyMappings })
+                  }}
+                />
+              )}
               <p className="meta-hint">
                 Transaction data will be aggregated by these native dimension keys before it is left
                 joined to the Dimension.
@@ -562,7 +556,9 @@ export function TransactionEditor({
                   (!d.calendarResolution || calendarColumns.length > 0)
                 : pivotReady &&
                   (!d.calendarResolution || calendarColumns.length > 0) &&
-                  (d.mappingMode === 'direct' || resolutionComplete(d.resolution)))
+                  (d.mappingMode === 'direct'
+                    ? directMappingsReady
+                    : resolutionComplete(d.resolution)))
             }
             onCancel={onCancel}
           >
@@ -577,7 +573,10 @@ export function TransactionEditor({
                 onboardingBusy ||
                 (createGrain && !grainKeys.length) ||
                 !pivotReady ||
-                (d.mappingMode === 'resolve_multi_grain' && !resolutionComplete(d.resolution)) ||
+                (!createGrain &&
+                  (d.mappingMode === 'direct'
+                    ? !directMappingsReady
+                    : !resolutionComplete(d.resolution))) ||
                 (!!d.calendarResolution && !calendarColumns.length)
               }
               onClick={async () => {
@@ -617,7 +616,10 @@ export function TransactionEditor({
                 onboardingBusy ||
                 (createGrain && !grainKeys.length) ||
                 !pivotReady ||
-                (d.mappingMode === 'resolve_multi_grain' && !resolutionComplete(d.resolution)) ||
+                (!createGrain &&
+                  (d.mappingMode === 'direct'
+                    ? !directMappingsReady
+                    : !resolutionComplete(d.resolution))) ||
                 (!!d.calendarResolution && !calendarColumns.length)
               }
               loadSql={(signal) => {

@@ -19,7 +19,7 @@ import { projectionBindings } from '../projectionBindings'
 import { dimensionKeyOptions } from '../dimensionKeyOptions'
 import { PopulationRemapping, type PopulationMappingOption } from './PopulationRemapping'
 import { inputOf, type Binding, type GrainColumn, type Dimension, type Population } from '../types'
-import { Checks, IdentityFields, options, Select, type EditorProps } from './Fields'
+import { IdentityFields, options, Select, type EditorProps } from './Fields'
 export function DimensionEditor({
   initial,
   data,
@@ -1034,7 +1034,8 @@ export function DimensionEditor({
                               change the grain.
                             </p>
                           </div>
-                          <Checks
+                          <CompactFields
+                            dropdown
                             label={'Attributes from ' + dim.name}
                             bulk
                             items={withoutJoinFields(
@@ -1045,7 +1046,10 @@ export function DimensionEditor({
                                 .map((c) => ({ value: c.columnId, label: c.displayName })),
                               b.keyMappings.map((mapping) => mapping.memberColumnId),
                             )}
-                            selected={b.selectedAttributeColumnIds}
+                            selected={b.selectedAttributeColumnIds.filter(
+                              (id) =>
+                                !b.keyMappings.some((mapping) => mapping.memberColumnId === id),
+                            )}
                             onChange={(selectedAttributeColumnIds) =>
                               setBinding({
                                 ...b,

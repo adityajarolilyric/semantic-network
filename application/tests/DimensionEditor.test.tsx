@@ -134,8 +134,10 @@ it('populates projection bindings interactively, supports bulk attributes and of
   await user.click(keys.getByLabelText('product'))
   expect(screen.getByRole('tab', { name: 'Product' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.queryByRole('tab', { name: 'Composite' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: 'Attributes from Product' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Edit Attributes from Product' }))
   let attributes = within(screen.getByRole('group', { name: 'Attributes from Product' }))
-  await user.click(attributes.getByRole('button', { name: 'Deselect all' }))
+  await user.click(attributes.getByRole('button', { name: 'Clear' }))
   expect(attributes.getByLabelText('label')).not.toBeChecked()
   await user.click(keys.getByLabelText('date'))
   expect(screen.getByRole('tab', { name: 'Time' })).toBeInTheDocument()
@@ -151,9 +153,10 @@ it('populates projection bindings interactively, supports bulk attributes and of
       .map((o) => o.textContent),
   ).toEqual(['Select…', 'date', 'label'])
   await user.click(screen.getByRole('tab', { name: 'Product' }))
+  await user.click(screen.getByRole('button', { name: 'Edit Attributes from Product' }))
   attributes = within(screen.getByRole('group', { name: 'Attributes from Product' }))
   expect(attributes.getByLabelText('label')).not.toBeChecked()
-  await user.click(attributes.getByRole('button', { name: 'Select all' }))
+  await user.click(attributes.getByRole('button', { name: 'Include all' }))
   expect(attributes.queryByLabelText('product')).not.toBeInTheDocument()
   expect(attributes.getByLabelText('label')).toBeChecked()
   expect(screen.queryByRole('heading', { name: 'Grain identity' })).not.toBeInTheDocument()
@@ -222,6 +225,12 @@ it('offers every column of the selected dimension and saves a non-primary attrib
       onCancel={() => {}}
     />,
   )
+  const user = userEvent.setup()
+  expect(screen.getByRole('button', { name: 'Edit Attributes from Product' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  )
+  await user.click(screen.getByRole('button', { name: 'Edit Attributes from Product' }))
   const select = screen.getByLabelText('Product dimension column 1')
   expect(select).toHaveValue('product')
   expect(
@@ -234,8 +243,8 @@ it('offers every column of the selected dimension and saves a non-primary attrib
       .getAllByRole('option')
       .map((o) => o.textContent),
   ).toEqual(['Select…', 'product', 'label'])
-  const user = userEvent.setup()
   await user.selectOptions(select, 'label')
+  await user.click(screen.getByRole('button', { name: 'Edit Attributes from Product' }))
   const attributes = within(screen.getByRole('group', { name: 'Attributes from Product' }))
   expect(attributes.queryByLabelText('label')).not.toBeInTheDocument()
   expect(attributes.getByLabelText('product')).toBeVisible()

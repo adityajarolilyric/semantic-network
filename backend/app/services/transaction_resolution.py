@@ -17,6 +17,7 @@ from ..engine.decision.previews import (
 from ..engine.execution.read_leases import ArtifactReadLeases
 from ..engine.graph.relationships import Coordinate, LevelRelationshipAnalyzer
 from ..engine.transformations.multigrain.planner import TransactionResolutionPlanner
+from ..engine.transformations.multigrain.matching_fields import matching_axes
 from ..engine.execution.inputs.resolution_profiles import prepare_resolution_profiles
 from ..repositories.metadata import metadata_repositories
 from ..repositories.metadata.criteria import (
@@ -63,6 +64,8 @@ class TransactionResolutionService(Service):
             {
                 "target": {"memberCatalogId": None, "columnId": cid},
                 "label": "Native · " + names.get(cid, cid),
+                "name": names.get(cid, cid),
+                "grainColumnIds": matching_axes(rel, level_id, cid),
             }
             for cid in (rel.outputs(level_id) if level_id else {})
             if cid in names

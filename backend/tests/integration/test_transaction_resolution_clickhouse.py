@@ -194,7 +194,7 @@ def test_resolution_split_copy_and_measure_loading(
     assert [r[cols["QTY"]] for r in data["rows"]] == ["30.0", expected, None]
     count = int(
         admin.command(
-            "SELECT count() FROM system.tables WHERE database={db:String} AND engine='MergeTree' AND startsWith(comment,'semanticTable:')",
+            "SELECT count() FROM system.tables WHERE database={db:String} AND engine='MergeTree' AND (startsWith(comment,'semanticTable:') OR startsWith(comment,'semanticArtifact:') OR startsWith(comment,'semanticCurrent:'))",
             parameters={"db": database},
         )
     )
@@ -209,7 +209,10 @@ def test_resolution_split_copy_and_measure_loading(
     ]
     # Lookup-only Dimensions have populations, not measure representations.
     assert {binding["resourceId"] for binding in value_bindings} == {"native"}
-    assert count == len(populations) + len(value_bindings)
+    # Population and values are logical bindings, not two permanent physical copies.
+    # Source-backed lookup populations use views; only the native values need a wide table.
+    assert {binding["resourceId"] for binding in populations} == {"native"}
+    assert count == len(value_bindings) == 1
 
 
 def test_resolution_later_coarse_wins_regardless_of_input_storage_order(

@@ -264,15 +264,18 @@ export function CompactFields({
   selected,
   onChange,
   bulk = false,
+  dropdown = false,
 }: {
   label: string
   items: { value: string; label: string; disabled?: boolean }[]
   selected: string[]
   onChange: (ids: string[]) => void
   bulk?: boolean
+  dropdown?: boolean
 }) {
   return (
     <FieldSelector
+      dropdown={dropdown}
       label={label}
       help={label}
       options={items.map((item) => ({ id: item.value, name: item.label, disabled: item.disabled }))}
