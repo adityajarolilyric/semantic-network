@@ -69,6 +69,7 @@ export function Select({
   items,
   required = true,
   disabled = false,
+  hint,
 }: {
   label: string
   value: string
@@ -76,9 +77,10 @@ export function Select({
   items: (string | { value: string; label: string })[]
   disabled?: boolean
   required?: boolean
+  hint?: string
 }) {
   return (
-    <Field label={label}>
+    <Field label={label} hint={hint}>
       <select
         disabled={disabled}
         value={value}

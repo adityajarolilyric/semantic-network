@@ -712,8 +712,13 @@ export function MetadataWorkspace({
                     </summary>
                     <div className="dimension-base">
                       <Select
-                        disabled={locked || !!editor}
+                        disabled={locked || draftDirty}
                         label="Base Dimension"
+                        hint={
+                          draftDirty
+                            ? 'Save or cancel your dimension changes before changing the Base Dimension.'
+                            : undefined
+                        }
                         value={revision.baseDimensionId ?? ''}
                         items={[
                           { value: '__none', label: 'No base selected' },

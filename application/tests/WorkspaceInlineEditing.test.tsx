@@ -12,6 +12,7 @@ import {
   type Transaction,
 } from '../src/metadata/types'
 import { useDraftTracker } from '../src/workspace/useDraftTracker'
+import { contextGraphFixture } from './fixtures/contextGraph'
 
 const data = emptySnapshot()
 const envelope = {
@@ -55,6 +56,7 @@ vi.mock('../src/metadata/useMetadata', () => ({
 }))
 // Isolate workspace navigation/version orchestration; the real editors have their own tests.
 vi.mock('../src/metadata/editors/TransactionEditor', () => ({ TransactionEditor: DraftEditor }))
+vi.mock('../src/metadata/editors/DimensionEditor', () => ({ DimensionEditor: DraftEditor }))
 function DraftEditor({
   initial,
   onSave,
@@ -108,8 +110,65 @@ afterAll(() => {
   HTMLDialogElement.prototype.showModal = originalModal
 })
 beforeEach(() => {
+  Object.assign(data, emptySnapshot())
   data.transactions = [record('sales', 'Sales'), record('forecast', 'Forecast')]
   refresh.mockClear()
+})
+
+it('allows changing Base Dimension while inspecting a saved dimension and uses the latest revision version', async () => {
+  Object.assign(data, contextGraphFixture())
+  const request = vi.spyOn(metadataApi, 'request').mockImplementation(async (path, method) => {
+    if (path === '/models/model/revisions/revision' && method !== 'PUT')
+      return { ...envelope, version: 7 } as never
+    return { columns: [] } as never
+  })
+  const user = userEvent.setup()
+  render(
+    <MetadataWorkspace tab="dimensions" onTab={vi.fn()}>
+      {() => null}
+    </MetadataWorkspace>,
+  )
+  await user.click(screen.getByRole('treeitem', { name: /^Product Location Week/ }))
+  await user.click(screen.getByText('Planning defaults', { exact: false }))
+  const picker = screen.getByRole('combobox', { name: 'Base Dimension' })
+  expect(picker).toBeEnabled()
+  await user.selectOptions(picker, 'base')
+  await waitFor(() =>
+    expect(request).toHaveBeenCalledWith(
+      '/models/model/revisions/revision',
+      'PUT',
+      { baseDimensionId: 'base', changeReason: undefined },
+      7,
+    ),
+  )
+  expect(await screen.findByText('Base Dimension saved.')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Edit definition' })).toBeVisible()
+  expect(refresh).toHaveBeenCalled()
+})
+
+it('protects unsaved dimension changes and enables Base Dimension again when the draft is restored', async () => {
+  Object.assign(data, contextGraphFixture())
+  vi.spyOn(metadataApi, 'request').mockResolvedValue({ columns: [] })
+  const user = userEvent.setup()
+  render(
+    <MetadataWorkspace tab="dimensions" onTab={vi.fn()}>
+      {() => null}
+    </MetadataWorkspace>,
+  )
+  await user.click(screen.getByRole('treeitem', { name: /^Product Location Week/ }))
+  await user.click(screen.getByText('Planning defaults', { exact: false }))
+  await user.click(screen.getByRole('button', { name: 'Edit definition' }))
+  const picker = screen.getByRole('combobox', { name: 'Base Dimension' })
+  expect(picker).toBeEnabled()
+  fireEvent.change(screen.getByLabelText('Record name'), { target: { value: 'Unsaved dimension' } })
+  expect(picker).toBeDisabled()
+  expect(picker).toHaveAccessibleDescription(
+    'Save or cancel your dimension changes before changing the Base Dimension.',
+  )
+  fireEvent.change(screen.getByLabelText('Record name'), {
+    target: { value: 'Product Location Week' },
+  })
+  expect(picker).toBeEnabled()
 })
 
 it('keeps the inline editor open after Save and advances its expected version', async () => {

@@ -1,40 +1,105 @@
 # Transitive relationships and Drill To
 
-Status: **proposal for review; not implemented**. This adds related-row navigation and filter propagation across Managed Tables. It does not change measure aggregation, allocation, edit eligibility or the current planning/value table limit.
+Status: **revised design; not implemented**. Updated 14 December 2026 after reviewing Lyric Supply Chain Objects planning schemas at commit `5af957e1b7b1bb92723df6919bf971638bf98883`. The [HTML walkthrough](DRILL_TO_SUPPLY_EXAMPLE.html) owns the complete tabular examples, configuration decisions and acceptance cases. This revision supersedes the earlier static PK/FK-only scope and fictional ComponentResource/Resource–Supplier example.
 
-## Recommended simplification: Managed Table PK/FK metadata
+## Purpose and boundaries
 
-Proposal under review: use Managed Table primary/foreign keys as the authoritative structural relationships. `ManagedDefinition` already has `primaryKeyColumnIds`; it has no FK contract yet. Add FK entries referencing ordered local effective column IDs, target logical Managed Table/source ID, target PK column IDs, stable FK identity and business role. Capture composite tuples intact after transformation. Referenced tables must have a valid declared key; unrelated/keyless tables remain supported but cannot be FK targets until keyed. FK target/key/schema changes participate in graph validation and revision lifecycle.
+Resolve related tuples, filter a selected target, then return records or evaluate its configured measures. This is related-data navigation, not a new measure aggregation, allocation or editing path. It works independently of Base. No graph database, copied all-pairs relationship table or flattened Product–Supplier population is needed.
 
-Each FK supplies a child-to-parent many-to-one edge and its parent-to-children traversal. Do not store duplicate generic relationship definitions for the same key link. A normal FK does not imply one-to-one or a general measure rollup/edit path. No DDL constraint/source mutation is implied. Current managed-key checks reject duplicates but do not separately reject NULL keys; full PK NULL/uniqueness and FK unmatched/NULL behavior must be explicitly agreed before implementing stronger data validation.
+Dimensions, Supporting Tables and Transactions may all be origins, intermediate records or targets when explicit links, roles and permitted directions support the navigation. Dimensions identify business members; table keys identify records. Neither category, matching names nor a Transaction's output Dimension alone establishes every entity relationship.
 
-Keep a small separate navigation definition: name, origin dimension/attribute, target table/level/measures, selected FK path/roles and filter carry/replace rules. Unambiguous structural routes can be suggested; multiple paths require modeller choice. Automatic linked-view propagation remains opt-in. FK links permit record navigation independently of Base, without changing aggregation/allocation/edit policies.
+BOM can own measures. Keep it Supporting for structural relationships only; author it as a Transaction when exposing component quantities, scrap or cost as ordinary measures. Do not duplicate it under both categories merely to enable traversal and measures. Dependency checks still govern role changes. Measure policies remain explicit; quantity-per semantics do not imply SUM.
 
-For BOM, both parent_product_id and component_product_id can reference Product.product_id, with distinct Finished Product and Component Product roles. Inventory.product_id also references Product. PK/FK establishes all the joins, but role selection determines that BIKE-100 enters BOM through parent_product_id and leaves through component_product_id. Retain Location/Time only under explicit applicable mappings. This reduces manual join entry to one-time FK setup; a planner still selects a named Drill To action. The earlier generic-relationship proposal below is superseded for ordinary PK/FK links; non-key/temporal relationships remain a separately designed extension.
+## Schema findings and confirmed design extensions
 
-## Worked planning example and user configuration
+Use the external package's **planning** variants; do not mix its network/simulation fields or interpret Input/Output as our semantic categories.
 
-This example is illustrative; quantities are not workspace observations. A planner selects Product=BIKE-100, Location=DC1 and Week=W45 in a Forecast planning view, then chooses **Drill To → Component stock**. The BOM Managed Table has (parent_product_id, component_product_id, location_id) rows (BIKE-100,WHEEL-10,DC1) and (BIKE-100,CHAIN-20,DC1). Inventory has Product/Location/Week rows WHEEL-10/DC1/W45=40 and CHAIN-20/DC1/W45=60; unrelated SEAT-30 stock is excluded.
+- `bom` maps both `(product_id, location_id)` and `(component_id, location_id)` to `planning_policy.(product, location)`. Preserve Finished Product and Component roles on these composite mappings.
+- `line_capability.bom → bom.bom_id` does not cover the full BOM record key. A BOM legitimately has multiple components. Import this as a candidate membership relationship, not proof of unique lookup. Confirm additional product/plant conditions when the business route requires them.
+- `resource_capability` references operation context without the line-capability version date, and resource/plant without the production-resource version date. Business identity and dated record identity are separate.
+- BOM, vendor eligibility and capabilities have validity windows. `production_resource` becomes effective at its start date until the next version of the same resource/plant. Temporal resolution is now in scope.
+- Some external primary-key fields are optional, including `bom.bom_item`. Schema declarations alone cannot prove valid non-NULL/unique record identity. Flag gaps; require explicit correction/default/key selection and validation before identity-dependent operation. Never silently invent sentinels or drop key columns.
+- `sourcing_matrix.product` describes IDs, types, classes or groups. Literal-ID equality is not a complete interpretation. Require a configured selector expansion/mapping; do not infer fuzzy or wildcard execution.
+- No declared production-resource-to-vendor link was found in the reviewed planning schemas. Procurement uses `vendor_location_capacity`; resources use line/resource capability. Do not invent a resource-supplier connection.
 
-The source filter matches BOM.parent_product_id (and location), yielding the distinct component Product IDs WHEEL-10 and CHAIN-20. The target Inventory/Stock planning view filters Product by those IDs and retains DC1/W45. B is filtered to the relevant BOM rows; C is filtered to their components. The original Forecast view keeps BIKE-100. Do not apply Product=BIKE-100 again on C: the navigation deliberately replaces the finished-product role with the component-product role. Other Product attributes such as finished-product Brand constrain the source member set; they are not blindly reapplied as component Brand filters.
+## Generic metadata contracts
 
-Product may be one existing dimension playing two explicit roles. This navigation is a relationship across members, not proof that components are a finer planning grain or that an edit/rollup is permitted. It navigates to existing component stock; it does not calculate component requirements from forecast or multiply stock by BOM quantities. Initially assume a static single-level BOM with explicit location membership; alternate/effective-dated BOM choice requires more metadata before support.
+One authoritative connection definition per equivalent semantic link; reuse existing proven mappings rather than duplicate authorities. The record container/API spelling is implementation work; these responsibilities are fixed:
 
-Proposed modeller flow: **Dimensions → Product → Drill To → Add navigation**. Capture once:
+1. **Relationship:** stable ID, source/target logical semantic owner IDs, ordered type-compatible column-ID pairs, business roles, allowed direction, connection mode (Unique lookup or Related-record membership) and explicit predicates. No physical database/view bindings or hard-coded package table names.
+2. **Optional temporal resolution:** Explicit interval or Effective-from-until-next; partition/business-key IDs; start/end column IDs; configured interval boundaries; binding to an As-of request parameter. Record identity stays separate from version-selection identity.
+3. **Named navigation:** origin, target contract (member list, records or measures), confirmed path/steps and correlated tuple conditions, allowed source contexts, carry/replace/source-only filters, required parameters and enabled state. All eligible alternatives versus a selected BOM/process must be explicit. Branch/fallback rules, when authored, must also be explicit; no global automatic union or fallback.
+4. **Optional import provenance:** package/revision/variant and source references, suggestion diagnostics and confirmed overrides. Re-import reports differences and never silently overwrites manual definitions. Metadata text is not executable code.
+5. **Lifecycle validation:** revision/schema/dependency fingerprints, validation results and optimistic guards. Selected members and As-of dates are runtime context, not scenario-specific shared definitions.
 
-1. Navigation name: Component stock; enabled for the Product ID selection (optionally restricted to selected source measures/contexts).
-2. Target: a saved dimension/measure selection showing STOCKQTY, or a Managed Table row view for Inventory. Capture which type; they are separate query contracts.
-3. Through Managed Table: BOM. Show saved effective columns, including pivot outputs; physical names/IDs remain internal.
-4. Match source selections: Product ID → BOM.parent_product_id and Location ID → BOM.location_id. Support complete composite tuples and many matching rows.
-5. Map output: BOM.component_product_id → target Product ID, with role Finished Product → Component Product. Reuse configured relationship steps when present.
-6. Filter transfer: replace Product using mapped outputs; carry Location/Week through their proven semantic mappings. Every relevant source filter is mapped, explicitly source-only, or rejected—never silently ignored. Do not pass an unsupported Customer/Time role by guessing names.
-7. Preview mapping: select BIKE-100/DC1/W45, show matching BOM rows and WHEEL-10/CHAIN-20 target selections before saving. A valid empty mapping yields an empty target, not an unfiltered target.
+Manual authoring is always available. An optional schema adapter prefills candidates from primary/foreign keys, normalises scalar/list key syntax and reports gaps. It does not bypass validation, select business routes or require the external package at runtime. The same generic definitions drive both authoring flows.
 
-Avoid a separate authoritative hasDrillTo flag: enabled navigation definitions determine availability. A modeller configures meaning once; planners choose a named action, rather than selecting SQL keys on every click. Optional linked-view filtering can reuse the same definition, but must be explicitly enabled; do not broadcast all Product filters across every graph edge automatically.
+## Relationship and temporal semantics
 
-Keep two metadata responsibilities: reusable relationship definitions describe column/key links and roles; a revision-owned navigation definition describes the origin dimension/attribute, target, ordered relationship IDs, carry/replace/source-only filter rules, permitted contexts and enabled state. Both use stable owner-qualified IDs and revision guards/clone/publication semantics. The Dimension UI lists navigations by origin ID rather than embedding a second copy. Relationship/navigation object kinds or equivalent typed records require schema/API/validator work; neither exists today. Selected member values remain request/UI context, not shared persisted definitions. The target reuses current dimensions/measure definitions; no Base path, physical table or measure policy is added merely to enable Drill To.
+- **Unique lookup:** the referenced tuple must be proven unique under its predicates and temporal resolution. A strict FK to a valid declared unique tuple is one source of this evidence, not the only assumed meaning of every imported FK. Duplicate matches fail; no arbitrary MAX/FIRST winner.
+- **Related-record membership:** any complete allowed witness qualifies a target identity. Several BOM components or eligible vendors are legitimate. Preserve each target record once without flattening their raw measures together.
+- **Explicit interval:** equality tuples plus configured start/end conditions. The walkthrough uses inclusive start/end dates. All relevant active/category/type predicates are explicit navigation/saved-output configuration, not magic field-name rules.
+- **Effective-from-until-next:** for the exact business-key tuple, latest start not after As-of is effective; the next start is the exclusive end. Before the first start there is no match. The last version has no derived end unless another explicit predicate/horizon bounds it. Duplicate starts under the same declared identity fail.
+- **Initial time input:** an explicit calendar As-of date is required for dated routes. No implicit today or period-start date. A selected week/month needs a chosen As-of date; whole-period overlap/coverage questions are outside this version.
+- Overlapping membership records may be legitimate alternatives. A declared unique lookup cannot produce multiple qualifying versions. Cardinality is a validated contract, not a guess based on table names or keys containing dates.
+- NULL equality values are nonmatches, never wildcards. Valid no-match returns an empty target with unresolved-link diagnostics. Missing/ambiguous/stale/unsupported definitions fail clearly; never drop a condition or return unfiltered data.
+
+## Planning examples and exact assumptions
+
+See the [sample data and three cases](DRILL_TO_SUPPLY_EXAMPLE.html#data). Values are fictional; tables show selected fields, not complete import templates. Complete loads must satisfy remaining required fields and referenced catalogs.
+
+### Eligible component suppliers
+
+Input: BIKE-A, PLANT-1, explicit As-of date. Filter `bom` on finished product/location, active Production-category rows and configured input component literal `IP`; resolve its validity. Carry `(component_id, location_id)` tuples intact to active, effective `vendor_location_capacity.(product_id, location_id)`, then resolve `vendor_id → vendor.vendor_id`.
+
+On 15 January 2027 the example returns S1/S2; on 15 February it returns S1/S3. Other plants and unrelated seat components remain excluded. All eligible vendors are returned; no capacity threshold, source priority, contract preference or split allocation is inferred. Other allowed input-component spellings require explicit normalisation/inclusion in predicates.
+
+### Related component purchase orders
+
+Use the same effective BOM tuples to filter `purchase_order.(product_id, receipt_location_id)`. Return matching `(order, order_item)` identities and/or actual supplier via `supply_vendor_id`. This route does not pass through current vendor eligibility. As-of selects the BOM, not PO delivery/creation dates. Those require separately named predicates; saved Transaction filters remain in force.
+
+PO-100/10 and PO-101/10 qualify in the example. PO-102 concerns a different component; PO-103 receives at another plant. WHEEL-1 is shared with BIKE-B: related quantity is not proven to be reserved for BIKE-A. No forecast multiplication, requirements explosion or allocation is performed.
+
+### Production resources
+
+Confirm BIKE-A / PLANT-1 / PROC-1 / OP-10 / LINE-1 / BOM-A. Resolve active, Production-type effective line capability, then effective resource capability using all five product/plant/process/operation/line columns. Where tracing operation BOM membership, match `line_capability.(bom, product, plant)` to `bom.(bom_id, product_id, location_id)` and preserve role/context. Matching multiple BOM components must not multiply the operation/resource result.
+
+Resolve `resource_capability.(resource_id, plant)` to `production_resource.(resource_id, plant_id)` using Until-next version semantics. RES-1 has four available units on 15 January and two on 25 January; required quantity remains two. This is record navigation, not a capacity-feasibility solver. No automatic process selection from priority and no supplier connection are inferred.
+
+## Filter context and exact measure capability
+
+Carry one original role-qualified typed context, not feedback from sibling targets. A finished-product filter resolves finished members and is replaced by component members where the route changes roles; finished Brand must not be reapplied to component Brand. Plant, demand location and receipt location require explicit applicable mappings. Every relevant filter is carried, replaced or visibly source-only; unsupported unhandled context fails.
+
+The As-of parameter controls only its configured predicates, not every target date field. A Forecast Week does not become PO Due Week. The examples require an explicit production-plant context and selected date rather than guessing from an unrelated demand location/period. Reverse/linked filtering is opt-in.
+
+Member targets return identities; record targets return records; measure targets require sufficient detail to apply membership before existing policy-aware aggregation and formula evaluation. AggregateFirst recomputes at the requested filtered grain. A coarser total mixing matching/nonmatching records cannot be exactly filtered by retaining the entire total. Use sufficient detail or report exact filtered measures unsupported. Do not combine incompatible measures merely because a navigation path exists.
+
+Related subsets may overlap. One shared order/charge may appear in multiple product drills, but is not automatically attributed to each. No pegging, allocation, disaggregation or additional edit permission follows. Existing imported pegging reports may be ordinary target data; exact contribution is not inferred from names or descriptions. No promise of source reconciliation for manual edits, given the absence of a durable edit journal. Existing mixed-grain assignment/NULL/date-resolution semantics also cannot be replaced by raw related-row sums.
+
+## Query planning and execution
+
+1. Capture typed filters, member roles, complete tuples and required As-of/operation context. Preserve AND/OR and same-intermediate-row correlation.
+2. Discover bounded candidate paths from explicit/proven links, then execute only a modeller-confirmed named route. Shortest route is not business meaning. Validate operation/BOM selection or explicitly return all eligible alternatives as defined.
+3. Validate relationship/schema versions, identities, relied-upon cardinality and temporal contracts under existing revision/read/build guards. Missing or changed bindings invalidate the plan. Use saved transformed semantic outputs and their filters; no fallback to raw physical input or unsaved drafts.
+4. Compile server-side equality/temporal predicates and tuple membership (SEMI JOIN or equivalent subqueries). Keep intermediate keys and bulk work inside ClickHouse; Python/browser receives bounded outputs/status only. Deduplicate key membership and target identity, never unrelated records with equal display values.
+5. For measure targets, apply filters at sufficient supporting detail before configured aggregation/formulas. Existing single-compatible-source requirements and edit/grain invariants remain authoritative; no arbitrary raw-fact flattening or cross-source assembly.
+6. Return target results, applied context, total counts and Why connected diagnostics with bounded witness detail. Pagination limits display rows only, never upstream membership. Missing mappings are empty valid matches, whereas schema/definition ambiguity or resource bounds produce explicit errors, not partial results.
+7. Dependency/schema changes invalidate cached plans; runtime key-set caches require explicit data-freshness/invalidation guarantees. No new materialised closure or duplicated planning/value table is introduced. Externally mutable live views retain their existing snapshot-consistency limitations.
+
+The existing grain relationship analyzer proves roll-up/down, formula availability and edit compatibility; it is not this general relational/temporal path catalog. Keep a separate pure relationship planner and reuse repositories, saved schemas, predicates, lifecycle guards and warehouse adapters. Verify generated queries on pinned ClickHouse during implementation. See the [official JOIN reference](https://clickhouse.com/docs/reference/statements/select/join).
+
+## Scope and delivery acceptance
+
+In scope: read-only, role-qualified equality paths with composite conditions; unique lookup versus membership; explicit validity windows and Until-next versions; explicit As-of dates; confirmed alternative/path choices; generic manual setup and optional schema suggestions. Authored branches/fallbacks require an explicit contract and validation, not automatic inference; the real-schema examples require no fictional Resource–Supplier fallback.
+
+Out of scope: recursive BOM explosion; automatic alternative/process optimisation; whole-period overlap/coverage; arbitrary range/fuzzy/wildcard joins; selector expansion without a configured resolution; new pegging/allocation calculation; write-through navigation; new edit permissions; manual-edit reconciliation. Fail unsupported requests rather than approximate.
+
+Before delivery verify January/February eligibility, version changes, compound plant/operation correlations, distinct target identities, NULL/orphans, missing dates, duplicate/optional keys, unique-lookup overlap, partial-key membership, ambiguous/manual routes, stale definitions, reverse-direction permissions, no fan-out, sufficiently detailed measure filtering, bounded query/search/paging and existing materialisation/edit regressions. The [HTML final section](DRILL_TO_SUPPLY_EXAMPLE.html#conclusion) lists concrete expected outputs.
+
+No application implementation, migration or live-data change is implied by this document update. APIs, schema records, planners, user interfaces and tests remain implementation work.
 
 ## Vendor references and limits of the comparison
+
 
 These are public product patterns, not claims about proprietary storage schemas or exact internal algorithms:
 
@@ -44,72 +109,3 @@ These are public product patterns, not claims about proprietary storage schemas 
 
 Our proposed modeller-configured relationships plus named navigation/filter mappings adopt those observable patterns while retaining MongoDB metadata and ClickHouse execution. They do not require copying a vendor's database architecture.
 
-## Current capability and missing layer
-
-`LevelRelationshipAnalyzer` proves dimension coordinate compatibility through explicit projection lineage and dimension mappings. It supports roll-up/down, formula availability and edit checks. It is not a general Managed Table relationship/path catalog. Decision View currently accepts rows, columns and measures, without a query-time filter or Drill To contract.
-
-Add a reusable relational relationship analyzer/planner beside the existing grain analyzer. A row-filter path does not prove a valid grain rollup, exact measure contribution or editable path; return those capabilities separately. Drill To need not pass through Base.
-
-## Supply-chain example
-
-Illustrative data, not current workspace configuration:
-
-- A, CustomerOrderLine: orderLineId (key), productId, locationId, customerId, orderDate, orderedQty.
-- B, ShipmentLine: shipmentLineId (key), orderLineId, shipmentId, shipDate, shippedQty. A order can have multiple shipments.
-- C, FreightChargeLine: chargeLineId (key), shipmentLineId, chargeAmount. A shipment line can have multiple charges.
-
-Declare A.orderLineId = B.orderLineId and B.shipmentLineId = C.shipmentLineId, both one-to-many from left to right. Product dimension filtering reaches A through an explicit/proven Product-to-order mapping. Foreign-key lookup direction (B to A, C to B) differs from this proposed A-to-B-to-C filter direction.
-
-For Product P1, suppose A selects order O1, B has S1/O1 and S2/O1, and C has F1/S1, F2/S2 and F3/S1. A separate P2 order O2, shipment S3 and charge F4/S3 are excluded. Filtering Product=P1 retains O1, S1/S2 and F1/F2/F3 even though C has no productId/orderLineId. A/C are connected by the composition of the declared edges; no direct duplicated Product column or A/C edge is necessary.
-
-## Related rows versus exact contribution
-
-A target row is related when at least one complete allowed path connects it to the original filtered rows. Preserve each qualifying target source row, including legitimate duplicate rows; do not multiply it by the number of matching paths. Use declared record keys for identity/counts where available, and require stable unique target identity before promising record-specific links. Never deduplicate unrelated target records just because their display values match.
-
-Many-to-many bridges can support this existential filter. They do not necessarily make target measures attributable to the selected dimension. If C is instead one charge of 100 per entire shipment covering P1 and P2, a P1 drill can return the charge once as a related record. It cannot label 100 as P1's exact freight contribution. The same record may legitimately appear in a P2 drill, making those subsets overlap. Do not split charges, change the measure's aggregation/disaggregation, or infer an allocation basis. Exact contribution needs finer source detail or an explicit business allocation contract.
-
-Similarly, a preaggregated target cell that mixes selected/unselected records cannot be exactly filtered by retaining its whole value. Select a finer supporting source and apply the filter before policy-aware aggregation/formula evaluation, or report exact filtered values unsupported. AggregateFirst still recalculates at the requested filtered grain. A filter relationship grants no new edit permissions.
-
-## Proposed revision-owned metadata
-
-Represent a relationship as a new typed semantic object kind, using the existing object envelope, revision guards, clone/publication lifecycle and dependency-aware deletion. This is proposed schema work, not an already-supported kind. Capture:
-
-- Stable relationship ID, name/description and business role (for example order fulfilment or shipment charge).
-- From/to logical source IDs, resolving their saved Managed Table outputs; no physical database/view name.
-- Ordered composite column-ID pairs defining equality. IDs are owner-scoped and type-compatible; matching names do not establish an edge.
-- Declared cardinality from left to right, and any referenced unique tuple. Validate claims when operations rely on uniqueness; declarations are not live evidence.
-- Explicit allowed filter direction(s), active state and related-row/existential semantics. Default to configured directions, not global bidirectional filtering.
-- Explicit NULL/unmatched behavior. Initial equality filtering treats NULL/missing links as nonmatches, never wildcards; expose orphan diagnostics separately.
-
-Use existing dimension/source/transaction/planning lineage only when it proves an equivalent edge, retaining provenance. Otherwise require an explicit relationship. Keep definitions shared across scenarios. Runtime cell selections/filter values, query plans and cached key sets are not persisted semantic definitions. Schema/version validators, CRUD/API classes, clone/reset handling and documentation must all recognize the new kind before it executes.
-
-## Query planning and execution
-
-1. Capture original typed filter predicates and selected pivot-cell coordinates, each with its owner/semantic IDs and role. Preserve complete composite tuples, AND/OR grouping and same-intermediate-row correlation. Separate product/location lists must not create false intersections.
-2. Resolve the origin binding and allowed relationship path for each target. Select the one configured/unambiguous semantic route; multiple business routes require a saved preference or an explicit choice. Shortest/cheapest does not determine meaning. Prevent cycles and bound hops/path candidates; cost optimisation applies only after semantic equivalence is established.
-3. Capture relationship versions, saved managed outputs, required population/value generations and live schemas under existing transaction/read leases. Never fall back to raw sources or a newer binding midway through execution.
-4. Compile an engine-owned Filter/SemiJoin chain into one bounded ClickHouse query per target. In the example: filter A, derive qualifying order IDs, filter B, derive qualifying shipment-line IDs, then filter C. Keep intermediate key sets in server-side CTE/subqueries, not browser ID lists. Existing dimensions' saved filters remain in force.
-5. Use membership/SEMI JOIN rather than joining raw A/B/C measures into one flattened fact. It filters the target without fan-out; join-based enrichment of additional attributes needs its own functional-cardinality proof. Preserve matching tuple/row correlation when several predicates share a path. Scope key-set DISTINCT to membership keys, not arbitrary target-row deduplication.
-6. Return bounded target records and path/capability explanation. Pagination limits displayed target rows only; it must not truncate upstream keys and silently change matches. Initial API should fail clearly on key-set/query/result bounds. Missing path is unsupported, not zero results; a valid path with no matches is empty.
-7. For filtered measures, select a sufficient grain, push predicates before aggregation and use existing Time/NonTime/null/calculation policies. Never reuse a coarser unfiltered cache just because it contains a matching key. More complex mixed-grain resolved transactions need an explicit decision about filtering before or after their assignment overlay; raw related rows alone are not proof of contribution.
-
-ClickHouse supports SEMI JOIN as a matching-key allowlist without join fan-out; verify generated queries on the project's pinned ClickHouse 25.3 during implementation. See [official JOIN reference](https://clickhouse.com/docs/reference/statements/select/join). No graph database, pre-expanded all-pairs row closure, extra planning/value tables or automatic value allocation is required. Cache bounded metadata path/compiled-plan analysis by revision/relationship/schema fingerprint; add runtime key-set caches only with explicit data-generation/invalidation guarantees. Managed views over externally mutable data retain their current nontransactional source-data caveat.
-
-## Filter context and UI
-
-Keep one original semantic filter context and plan each target from it. Do not let a target's filtered result silently feed back into the origin or sibling targets. Reverse filtering is separate permission. Multiple filters must retain their intended same-row versus related-row semantics; do not independently collapse witnesses and then combine incompatible sets.
-
-Drill To should offer only supported targets, explain the path and carry the selected cell plus existing filters. Example labels: related shipment lines, related freight charges, exact filtered measure supported, or related records only (shared charge). Choosing Product Brand resolves Brand to the proper Product members before propagating—not a guessed join on Brand text.
-
-Time roles stay explicit: filtering Order date on A selects orders and their related shipments; it does not also mean Ship date on B or Charge date on C. Users may add those filters independently. Effective-dated/BOM/range relationships need an explicit date/role/context contract and are outside initial equality paths.
-
-For an aggregated or edited planning cell, source navigation is related-data exploration unless a supported provenance/contribution plan proves reconciliation. Manual values have no durable edit journal; do not promise transaction rows that explain every edited total. Multi-grain replacement/Split/Copy and date-range contributions likewise require the existing resolution engine for exact contribution drill, not raw-source sums.
-
-## Suggested delivery order
-
-1. Agree relationship ownership, endpoint mappings/directions and related-row versus contribution semantics using the example.
-2. Add versioned relationship metadata and shared path analysis with clear ambiguity/unsupported reasons.
-3. Implement read-only Drill To across equality paths with server-side membership filtering, paging, leases and resource limits. Start with related records and preserve all existing measure/edit behavior.
-4. Add Decision View semantic filters and exact-filter capability checks/source selection; support contributions only where policies/provenance establish them. Bridges, alternative paths, temporal edges and allocations expand only through explicit contracts.
-
-Acceptance cases: direct/two-/three-hop paths, multiple children/charges without target fan-out, composite keys, NULL/orphans, duplicate target values with distinct identities, many-to-many overlapping subsets, ambiguous/cyclic/disallowed reverse paths, shared-charge contribution rejection, same-row filter correlation, Order-date versus Ship-date roles, incomplete coarse caches, stale definitions/leases, paging without upstream truncation and existing current-table/edit-permission invariants.
